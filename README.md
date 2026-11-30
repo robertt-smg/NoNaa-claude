@@ -1,0 +1,244 @@
+# NoNaaClaude
+
+The grandmotherly proxy between your secrets and Claude. Because someone has to
+tell Claude what not to share.
+
+When you work with Claude Code, your secrets can travel to the Anthropic API
+without you noticing: Claude reads a `.env` file, you paste a config snippet,
+or VS Code adds the open file to your prompt. NoNaa runs on your own PC, between
+Claude Code and the Anthropic API. It replaces every secret with a placeholder
+before a request leaves your PC, and it puts the real value back into the
+answer. Claude Code works as before; Claude only ever sees the placeholders.
+
+```
+Claude Code  ──►  NoNaa on 127.0.0.1  ──►  api.anthropic.com
+  sk-live-4f9…                  NONAA_K3J5M7Q2XA
+```
+
+- Runs locally on Windows. No Docker, no WSL, no server, no cloud scanner.
+- Works with a Claude subscription (Pro, Max, Team) and with an API key.
+- Works with the Claude Code CLI and the VS Code extension.
+- Needs no admin rights.
+
+## Install
+
+Open **PowerShell** (not as administrator) and run this one line:
+
+```powershell
+irm https://github.com/robertt-smg/NoNaa-claude/releases/latest/download/install.ps1 | iex
+```
+
+Then close all VS Code windows and Claude Code terminals and open them again.
+That's it.
+
+The script downloads `nonaa.exe` from the latest GitHub release, checks its
+SHA-256 checksum, and runs `nonaa.exe install`. The installer does three
+things:
+
+1. It copies `nonaa.exe` to `%LOCALAPPDATA%\Programs\NoNaa\`.
+2. It adds two entries to your Claude Code user settings
+   (`%USERPROFILE%\.claude\settings.json`). The first time, it saves the
+   original file as `settings.json.nonaa-backup` next to it:
+   - `env.ANTHROPIC_BASE_URL`, which sends Claude Code's requests to NoNaa.
+   - A `SessionStart` hook, which starts NoNaa when a Claude Code session
+     opens.
+3. It starts NoNaa.
+
+### Why a PowerShell line instead of a download link
+
+`nonaa.exe` isn't signed with a Windows code-signing certificate yet. Such a
+certificate costs money every year, and the free option for open-source
+projects (the SignPath Foundation) needs a project with some history first.
+
+When you download an unsigned program with a browser, Windows marks the file as
+"from the internet", and SmartScreen shows a blue "Windows protected your PC"
+warning. A download through PowerShell doesn't get this mark, so you see no
+warning. That doesn't make the program less safe to check:
+
+- The script compares the SHA-256 checksum of `nonaa.exe` with the
+  `SHA256SUMS` file of the release, and stops if they differ. This proves
+  that the download is complete and unchanged. It doesn't prove the origin,
+  because both files come from the same place; for that, use
+  [Verify a release](#verify-a-release).
+- `SHA256SUMS` is signed with Sigstore. The signature proves that the GitHub
+  Actions release workflow of this repository created it. See
+  [Verify a release](#verify-a-release).
+- Each release also has a GitHub build attestation for `nonaa.exe`.
+- You can read the script before you run it:
+  [`scripts/install.ps1`](scripts/install.ps1).
+
+If you prefer a plain download, get `nonaa.exe` from the
+[releases page](https://github.com/robertt-smg/NoNaa-claude/releases), choose
+**More info > Run anyway** in the SmartScreen warning, and run
+`nonaa.exe install` in a terminal.
+
+If your PC has Smart App Control turned on, Windows blocks unsigned programs
+completely. Smart App Control is off on most company PCs.
+
+## Check that it works
+
+Run this in a terminal:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\NoNaa\nonaa.exe" status
+```
+
+`Installed: true` and `Running: yes` mean NoNaa protects your sessions.
+
+To see NoNaa at work, look at the log file
+`%LOCALAPPDATA%\NoNaa\nonaa.log`. Each request has a line like this:
+
+```
+#12 POST /v1/messages status=200 dur=2.1s masked=3/41 rules=[nonaa-keyname:2,generic-api-key:1]
+```
+
+The log holds paths, counts, and rule names. It never holds secret values.
+
+## Turn it off
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\NoNaa\nonaa.exe" uninstall
+```
+
+This stops NoNaa, removes both entries from your Claude Code settings, and
+deletes the backup `settings.json.nonaa-backup`.
+Restart Claude Code afterwards. You can then delete the folders
+`%LOCALAPPDATA%\Programs\NoNaa` and `%LOCALAPPDATA%\NoNaa`.
+
+## What NoNaa finds
+
+- **About 200 known token formats** from the [gitleaks](https://github.com/gitleaks/gitleaks)
+  default rules: GitHub, Anthropic, OpenAI, AWS, Slack, private keys, JWTs,
+  and many more.
+- **Extra formats**: HashiCorp Vault tokens (also the short ones), Nomad and
+  Consul tokens, Docker Hub, Vikunja, Zammad, Brevo SMTP keys, Azure storage
+  keys and SAS signatures, `Authorization` headers, and passwords in URLs
+  such as `postgres://user:password@host`.
+- **Secrets by name**: in `KEY=value`, `key: value`, and `"key": "value"`,
+  NoNaa masks the value when the name contains `PASSWORD`, `SECRET`, `TOKEN`,
+  `KEY`, `PASS`, `PWD`, `JWT`, `PRIVATE`, `COOKIE`, `TOTP`, `SALT`,
+  `CREDENTIAL`, `AUTH`, and similar words. It skips names such as `KEY_FILE` or
+  `TOKEN_URL`, and references such as `{{ vault_password }}` or `${API_KEY}`.
+
+To see which secrets in a file NoNaa would miss, run:
+
+```powershell
+nonaa.exe check path\to\.env
+```
+
+The output lists only key names, never values.
+
+## How it works
+
+- **Stable placeholders.** A placeholder is `NONAA_` plus 10 characters of an
+  HMAC of the value, with a random key that stays on your PC. The same secret
+  always gets the same placeholder, so Claude's prompt cache keeps working.
+- **Once found, masked everywhere.** When NoNaa finds a secret, for example in
+  `API_KEY=…`, it also masks the same value everywhere else: in Claude's
+  answers, in pasted text, in compaction summaries, and in file edits. Values
+  of 4 to 7 characters are masked only as whole words, so `devx` is masked in
+  "the password is devx" but not in "devxDependencies". Values of 3
+  characters are masked only where a rule finds them.
+- **Real values come back.** In Claude's answers and tool calls, NoNaa puts the
+  real values back. When Claude writes a file, the file holds the real value.
+- **No secrets on disk.** NoNaa keeps the placeholder table in memory only.
+  Each request repeats the conversation with the real values, so after a
+  restart the table refills as soon as a rule finds a value again.
+- **Fail closed.** If NoNaa can't read a request, it doesn't send it. Requests
+  with content to API paths that NoNaa doesn't know are blocked, too.
+- **Thinking stays untouched.** Claude's thinking blocks carry a signature, so
+  NoNaa never changes them. They contain only placeholders anyway.
+- **One port per Windows user.** Each user gets their own port between 20000
+  and 29999. NoNaa proves its identity with your private key file, so `nonaa`
+  can tell your NoNaa from a program that only pretends to be it. If another
+  program holds your port, the session start shows an error and
+  `nonaa status` shows a warning.
+- **Only loopback requests.** NoNaa answers only requests addressed to
+  `127.0.0.1` or `localhost`, so a web page can't talk to it through DNS
+  tricks.
+
+## Limits
+
+- A secret that Claude received before NoNaa was installed, or before NoNaa
+  first recognized it, was sent once. From then on, NoNaa masks it.
+- After NoNaa restarts (reboot, update), it knows only the values that a rule
+  finds again. If Claude Code has compacted the conversation and the
+  original `KEY=value` line is gone, a value that the summary mentions in
+  plain prose can pass once.
+- If two different secrets overlap in the same text, part of one of them
+  can pass. This is rare.
+- NoNaa inspects text, citations, tool calls, tool results, and text
+  documents. Content block types that it doesn't know, PDF, base64, URL and
+  file documents, and search results pass unchanged. Unknown types and
+  unreadable documents show up in the log as `not-inspected=...`.
+- If NoNaa stops during a session, Claude Code's requests fail until the next
+  session starts NoNaa again. Nothing is sent unmasked; open a new session or
+  run `nonaa ensure`.
+- NoNaa protects what leaves your PC, not what Claude does on it. If a
+  prompt injection makes Claude put a placeholder into a command, NoNaa puts
+  the real value back, and the command runs with it on your PC. Review
+  commands as you would without NoNaa.
+- An `ANTHROPIC_BASE_URL` in a project's `.claude/settings.json` or in your
+  environment overrides the user setting, and then Claude Code bypasses
+  NoNaa. `nonaa status` warns about the environment variable.
+- NoNaa recognizes text. It doesn't look inside images, PDFs, or binary files
+  such as a git-crypt key.
+- Secrets with no known format and no telling name next to them, for example
+  a bare random password in a sentence, can pass.
+- Tool descriptions aren't masked, because they don't contain your data.
+- Citations in Claude's answers show placeholders instead of real values.
+- Inputs of server tools (for example web search) keep their placeholders, so
+  the search runs with a placeholder instead of the real value.
+- On a shared PC such as a terminal server, another user could start a
+  program on your port before you do. NoNaa then shows an error, but Claude
+  Code still connects to that port. Don't use NoNaa on shared terminal servers
+  yet.
+- With a custom `ANTHROPIC_BASE_URL`, Claude Code turns off a few features,
+  for example Remote Control and MCP tool search.
+- If you already use another gateway in `ANTHROPIC_BASE_URL`, the installer
+  stops. NoNaa can't chain to another gateway yet.
+
+## Verify a release
+
+Each release contains `nonaa.exe`, `install.ps1`, `SHA256SUMS`, and the
+Sigstore bundle `SHA256SUMS.sigstore.json`.
+
+With [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+
+```bash
+cosign verify-blob SHA256SUMS \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/robertt-smg/NoNaa-claude/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --check SHA256SUMS
+```
+
+With the GitHub CLI:
+
+```bash
+gh attestation verify nonaa.exe --repo robertt-smg/NoNaa-claude
+```
+
+## Build from source
+
+You need Go 1.26 or later. All dependencies are in `vendor/`, so the build
+downloads nothing.
+
+```bash
+go test ./...
+GOOS=windows GOARCH=amd64 go build -trimpath -o nonaa.exe ./cmd/nonaa
+```
+
+For a test run in the foreground, with the log on the terminal:
+
+```bash
+nonaa serve -stderr
+```
+
+Then start Claude Code in another terminal with
+`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`. `nonaa status` shows your port.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). NoNaa includes the
+gitleaks rules (MIT).

@@ -1,0 +1,9 @@
+NoNaaClaude
+Copyright (c) 2026 Robert Thurnreiter. Licensed under the MIT License.
+
+This product includes gitleaks (https://github.com/gitleaks/gitleaks),
+Copyright (c) 2019 Zachary Rice, licensed under the MIT License. NoNaa uses
+its default secret detection rules. The full license text is in
+vendor/github.com/zricethezav/gitleaks/v8/LICENSE.
+
+The other third-party modules in vendor/ keep their own license files.

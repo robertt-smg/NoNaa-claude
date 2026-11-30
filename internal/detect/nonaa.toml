@@ -1,0 +1,86 @@
+# NoNaa rules. They extend the gitleaks default rule set.
+# The regexes are our own, written from the vendors' public token formats.
+# The key-name rule is in keyname.go, because it needs more logic than a regex.
+
+title = "NoNaa rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "nonaa-url-credentials"
+description = "Password in a URL (scheme://user:password@host)"
+regex = '''[a-zA-Z][a-zA-Z0-9+.-]{1,20}://[^\s:/@'"<>]{1,100}:([^\s:/@'"<>]{3,200})@[^\s/'"<>]'''
+secretGroup = 1
+keywords = ["://"]
+
+[[rules]]
+id = "nonaa-authorization-header"
+description = "Credential in an Authorization header (Basic, Bearer, Token)"
+regex = '''(?i)\bauthorization["']?\s*[:=]\s*["']?(?:basic|bearer|token)\s+([A-Za-z0-9._~+/:=-]{16,})'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["authorization"]
+
+[[rules]]
+id = "nonaa-vault-token"
+description = "HashiCorp Vault service, batch or recovery token (short forms too)"
+regex = '''\b(hv[sbr]\.[A-Za-z0-9_-]{24,300})'''
+secretGroup = 1
+keywords = ["hvs.", "hvb.", "hvr."]
+
+[[rules]]
+id = "nonaa-nomad-consul-token"
+description = "Nomad or Consul ACL token next to its variable or header name"
+regex = '''(?i)(?:nomad_token|x-nomad-token|consul_http_token|x-consul-token)["']?\s*[:=]\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'''
+secretGroup = 1
+keywords = ["nomad_token", "x-nomad-token", "consul_http_token", "x-consul-token"]
+
+[[rules]]
+id = "nonaa-zammad-token"
+description = "Zammad API token in a Token header"
+regex = '''(?i)\bToken token=([A-Za-z0-9_-]{20,128})'''
+secretGroup = 1
+keywords = ["token token="]
+
+[[rules]]
+id = "nonaa-brevo-smtp-key"
+description = "Brevo (Sendinblue) SMTP key"
+regex = '''\b(xsmtpsib-[A-Za-z0-9-]{20,100})'''
+secretGroup = 1
+keywords = ["xsmtpsib-"]
+
+[[rules]]
+id = "nonaa-vikunja-token"
+description = "Vikunja API token"
+regex = '''\b(tk_[a-f0-9]{40})\b'''
+secretGroup = 1
+keywords = ["tk_"]
+
+[[rules]]
+id = "nonaa-docker-hub-token"
+description = "Docker Hub personal or organization access token"
+regex = '''\b(dckr_(?:pat|oat)_[A-Za-z0-9_-]{20,64})'''
+secretGroup = 1
+keywords = ["dckr_pat_", "dckr_oat_"]
+
+[[rules]]
+id = "nonaa-azure-storage-key"
+description = "Azure Storage account key in a connection string"
+regex = '''(?i)AccountKey=([A-Za-z0-9+/]{86}==)'''
+secretGroup = 1
+keywords = ["accountkey="]
+[[rules.allowlists]]
+description = "Public Azurite emulator key"
+regexes = ['''^Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==$''']
+
+[[rules]]
+id = "nonaa-sas-signature"
+description = "Signature of an Azure SAS or Teams Workflows URL"
+regex = '''[?&;]sig=([A-Za-z0-9%+/=_-]{40,})'''
+secretGroup = 1
+keywords = ["sig="]
+
+[[allowlists]]
+description = "NoNaa placeholders must never be detected again"
+regexes = ['''^NONAA_[A-Z2-7]{10}$''']
