@@ -3,6 +3,11 @@
 The grandmotherly proxy between your secrets and Claude. Because someone has to
 tell Claude what not to share.
 
+<p align="center">
+  <img src="docs/nonaa-garden.jpg" width="320"
+       alt="A smiling grandmother in Nonna's Garden watches a child build a sand castle in a sandbox">
+</p>
+
 When you work with Claude Code, your secrets can travel to the Anthropic API
 without you noticing: Claude reads a `.env` file, you paste a config snippet,
 or VS Code adds the open file to your prompt. NoNaa runs on your own PC, between
