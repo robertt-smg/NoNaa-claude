@@ -34,8 +34,9 @@ const (
 	// also inside other words.
 	MinGlobalLen = 8
 	// MinWordLen is the minimum length of a short value that is replaced in
-	// every string, but only as a whole word (see MaskWords). Shorter values
-	// are replaced only in the string where a rule found them.
+	// every string, but only as a whole word (see MaskWords) and only if it
+	// looks random (see Spreadable). Other short values are replaced only in
+	// the string where a rule found them.
 	MinWordLen = 4
 	keyLen     = 32
 )
@@ -134,20 +135,54 @@ func (v *Vault) MaskGlobal(s string) string {
 	return r.Replace(s)
 }
 
-// MaskRestored masks the short values (MinWordLen to MinGlobalLen-1
-// characters) that Unmask has put back into answers, as whole words. They
-// come back in assistant text, tool input, compaction summaries and subagent
-// results. Longer values are covered by MaskGlobal.
+// MaskRestored masks the short values that Unmask has put back into answers
+// and that look random (see Spreadable), as whole words. They come back in
+// assistant text, tool input, compaction summaries and subagent results.
+// Longer values are covered by MaskGlobal.
 func (v *Vault) MaskRestored(s string) string {
 	v.mu.RLock()
 	var values []string
 	for value := range v.restored {
-		if len(value) >= MinWordLen && len(value) < MinGlobalLen {
+		if len(value) < MinGlobalLen && Spreadable(value) {
 			values = append(values, value)
 		}
 	}
 	v.mu.RUnlock()
 	return v.MaskWords(s, values)
+}
+
+// Spreadable reports whether a short value may be masked outside the string
+// where a rule found it. It must have MinWordLen characters or more and mix
+// at least two of letters, digits and symbols, like "s3cr3t" or "Pa$$".
+// Ordinary words such as "test", "github" or "bearer" are masked only where
+// a rule finds them; masking them everywhere would damage the conversation.
+func Spreadable(value string) bool {
+	if len(value) >= MinGlobalLen {
+		return true
+	}
+	if utf8.RuneCountInString(value) < MinWordLen {
+		return false
+	}
+	var letters, digits, symbols bool
+	for _, r := range value {
+		switch {
+		case unicode.IsLetter(r):
+			letters = true
+		case unicode.IsDigit(r):
+			digits = true
+		case r == '-' || r == '_' || r == '.' || unicode.IsSpace(r):
+			// Separators in names like "my_app" or "v1.2", not symbols.
+		default:
+			symbols = true
+		}
+	}
+	classes := 0
+	for _, has := range []bool{letters, digits, symbols} {
+		if has {
+			classes++
+		}
+	}
+	return classes >= 2
 }
 
 // MaskWords replaces each value where it stands as a whole word: the

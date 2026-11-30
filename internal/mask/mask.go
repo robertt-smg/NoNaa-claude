@@ -5,9 +5,10 @@
 // known values in every maskable string, also where no rule would find them
 // (assistant text, Edit input, pasted text, compaction summaries):
 //   - values of vault.MinGlobalLen or more characters everywhere;
-//   - shorter values (vault.MinWordLen or more) as whole words, when a rule
-//     found them in this request or NoNaa put them back into an answer;
-//   - tiny values only in the string where a rule found them.
+//   - shorter values that look random (vault.Spreadable) as whole words, when
+//     a rule found them in this request or NoNaa put them back into an answer;
+//   - other short values, such as ordinary words, only in the string where a
+//     rule found them.
 //
 // Only an explicit list of fields is changed. Thinking blocks, signatures,
 // media and encrypted content stay byte-identical: the API rejects changed
@@ -54,7 +55,7 @@ var skippedBlocks = map[string]bool{
 	"code_execution_tool_result": true, "bash_code_execution_tool_result": true,
 	"text_editor_code_execution_tool_result": true, "tool_search_tool_result": true,
 	"mcp_tool_use": true, "mcp_tool_result": true, "container_upload": true,
-	"search_result": true, "tool_addition": true,
+	"search_result": true, "tool_addition": true, "tool_reference": true,
 }
 
 // MaskRequest masks the body of POST /v1/messages or /v1/messages/count_tokens.
@@ -69,9 +70,10 @@ func (m *Masker) MaskRequest(body []byte) ([]byte, Stats, error) {
 	targets := requestTargets(root, &stats)
 	stats.Strings = len(targets)
 
-	// Phase 1: detect and register. Short values (MinWordLen and longer)
-	// found anywhere are masked as whole words in the whole request; tiny
-	// values only in the string where a rule found them.
+	// Phase 1: detect and register. Long values are masked everywhere by
+	// MaskGlobal. Short values that look random (vault.Spreadable) are masked
+	// as whole words in the whole request; other short values only in the
+	// string where a rule found them.
 	var short []string
 	tiny := make([][]string, len(targets))
 	for i, n := range targets {
@@ -79,10 +81,11 @@ func (m *Masker) MaskRequest(body []byte) ([]byte, Stats, error) {
 			m.vault.Add(f.Value)
 			stats.Rules[f.RuleID]++
 			switch {
-			case len(f.Value) < vault.MinWordLen:
-				tiny[i] = append(tiny[i], f.Value)
-			case len(f.Value) < vault.MinGlobalLen:
+			case len(f.Value) >= vault.MinGlobalLen:
+			case vault.Spreadable(f.Value):
 				short = append(short, f.Value)
+			default:
+				tiny[i] = append(tiny[i], f.Value)
 			}
 		}
 	}

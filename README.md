@@ -140,10 +140,12 @@ The output lists only key names, never values.
   always gets the same placeholder, so Claude's prompt cache keeps working.
 - **Once found, masked everywhere.** When NoNaa finds a secret, for example in
   `API_KEY=…`, it also masks the same value everywhere else: in Claude's
-  answers, in pasted text, in compaction summaries, and in file edits. Values
-  of 4 to 7 characters are masked only as whole words, so `devx` is masked in
-  "the password is devx" but not in "devxDependencies". Values of 3
-  characters are masked only where a rule finds them.
+  answers, in pasted text, in compaction summaries, and in file edits.
+  Shorter values (under 8 characters) spread only if they look random, that
+  is, if they mix letters, digits, or symbols, such as `s3cr3t`; and then only
+  as whole words. An ordinary word such as `test` is masked only in the text
+  where a rule finds it (for example the file content Claude read), so the
+  rest of the conversation stays readable.
 - **Real values come back.** In Claude's answers and tool calls, NoNaa puts the
   real values back. When Claude writes a file, the file holds the real value.
 - **No secrets on disk.** NoNaa keeps the placeholder table in memory only.
@@ -172,6 +174,9 @@ The output lists only key names, never values.
   plain prose can pass once.
 - If two different secrets overlap in the same text, part of one of them
   can pass. This is rare.
+- A short password made only of letters or only of digits, such as `hunter`
+  or `4711`, is masked where a rule finds it, but not where it appears again
+  later, for example in Claude's answer. Use long or mixed passwords.
 - NoNaa inspects text, citations, tool calls, tool results, and text
   documents. Content block types that it doesn't know, PDF, base64, URL and
   file documents, and search results pass unchanged. Unknown types and

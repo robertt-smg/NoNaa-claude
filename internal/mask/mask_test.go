@@ -216,3 +216,34 @@ func TestDocumentSourcesAndCitations(t *testing.T) {
 		t.Errorf("unknown = %v", stats.UnknownBlocks)
 	}
 }
+
+func TestOrdinaryShortValueStaysLocal(t *testing.T) {
+	m, v := newMasker()
+	m.finder = keyOnlyFinder{}
+	body := `{"messages":[` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"API_KEY=test"}]},` +
+		`{"role":"user","content":"run go test ./..."}]}`
+	out, _, err := m.MaskRequest([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	if !strings.Contains(got, "API_KEY="+v.Add("test")) || !strings.Contains(got, "run go test ./...") {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestRandomShortValueSpreadsWithinRequest(t *testing.T) {
+	m, v := newMasker()
+	m.finder = keyOnlyFinder{}
+	body := `{"messages":[` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"API_KEY=s3cr3t"}]},` +
+		`{"role":"user","content":"is s3cr3t right?"}]}`
+	out, _, err := m.MaskRequest([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(out), "s3cr3t") || !strings.Contains(string(out), "is "+v.Add("s3cr3t")+" right?") {
+		t.Errorf("got %s", out)
+	}
+}

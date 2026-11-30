@@ -132,3 +132,24 @@ func TestLoadOrCreateKeyConcurrent(t *testing.T) {
 		}
 	}
 }
+
+func TestSpreadable(t *testing.T) {
+	for value, want := range map[string]bool{
+		"s3cr3t": true, "Pa$$": true, "x9-y": true, "longword": true,
+		"test": false, "github": false, "Bearer": false, "2024": false, "abc": false, "a1b": false,
+		"my_app": false, "e-mail": false, "äb1": false, "v1.2": true,
+	} {
+		if got := Spreadable(value); got != want {
+			t.Errorf("Spreadable(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
+
+func TestMaskRestoredKeepsOrdinaryWords(t *testing.T) {
+	v := New(testKey(1))
+	v.Unmask(v.Add("test") + " " + v.Add("s3cr3t"))
+	got := v.MaskRestored("go test ./... with s3cr3t")
+	if got != "go test ./... with "+v.Add("s3cr3t") {
+		t.Errorf("got %q", got)
+	}
+}
