@@ -5,7 +5,7 @@ tell Claude what not to share.
 
 <p align="center">
   <img src="docs/nonaa-garden.jpg" width="320"
-       alt="A smiling grandmother in Nonna's Garden watches a child build a sand castle in a sandbox">
+       alt="A smiling grandmother in Nonna's Garden watches a child build a sand castle with flags and seashells; a sunburst and a padlock are pressed into the sand">
 </p>
 
 When you work with Claude Code, your secrets can travel to the Anthropic API
