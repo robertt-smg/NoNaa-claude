@@ -2,6 +2,9 @@ package detect
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -138,6 +141,88 @@ func TestKeyNameRule(t *testing.T) {
 			t.Errorf("%q: unexpected findings %q", text, values(got))
 		}
 	}
+}
+
+// Fake tokens, built at run time: a 64-character hex API token, a short hex
+// token, a UUID token and Basic credentials.
+var (
+	fakeHex64 = fmt.Sprintf("%x", sha256.Sum256([]byte("nonaa fake bearer")))
+	fakeHex32 = fakeHex64[:32]
+	fakeUUID  = strings.Join([]string{fakeHex64[:8], fakeHex64[8:12], fakeHex64[12:16], fakeHex64[16:20], fakeHex64[20:32]}, "-")
+	fakeBasic = base64.StdEncoding.EncodeToString([]byte("bob:" + fakeHex64[:12]))
+)
+
+func TestBearerTokens(t *testing.T) {
+	d := newTestDetector(t)
+	secret := []struct{ text, value string }{
+		{"Authorization: Bearer " + fakeHex64, fakeHex64},
+		{"curl -H 'Authorization: Bearer " + fakeHex64 + "' https://api.example.com", fakeHex64},
+		// A bearer token without its header name.
+		{"Bearer " + fakeHex64, fakeHex64},
+		{"token was: Bearer " + fakeHex64 + ".", fakeHex64},
+		{"Bearer " + fakeHex32, fakeHex32},
+		{"Bearer " + fakeUUID, fakeUUID},
+		// A UUID whose first block looks like a lower-case word, and a UUID
+		// with a prefix (HubSpot private app). The word allowlist of the
+		// bare rule drops both; nonaa-bearer-uuid finds them.
+		{"Bearer deadbeef-" + fakeUUID[9:], "deadbeef-" + fakeUUID[9:]},
+		{"Bearer pat-na1-" + fakeUUID, "pat-na1-" + fakeUUID},
+	}
+	for _, c := range secret {
+		if got := values(d.Find(c.text)); !slices.Contains(got, c.value) {
+			t.Errorf("%q: findings %q do not contain %q", c.text, got, c.value)
+		}
+	}
+
+	// The header rule itself, also in the form "name<TAB>value" that browser
+	// DevTools and Bruno copy. Basic and Token are only found by this rule.
+	for _, c := range []struct{ text, value string }{
+		// 18 characters: too short for the bare rule, so only this rule finds it.
+		{"Authorization\tBearer " + fakeHex64[:18], fakeHex64[:18]},
+		{"Authorization\tBasic " + fakeBasic, fakeBasic},
+		{"Proxy-Authorization\tBasic " + fakeBasic, fakeBasic},
+		{"Authorization\tToken " + fakeHex64, fakeHex64},
+		{"Authorization: Token " + fakeHex64 + ".", fakeHex64},
+	} {
+		fs := d.Find(c.text)
+		if !hasFinding(fs, "nonaa-authorization-header") || !slices.Contains(values(fs), c.value) {
+			t.Errorf("%q: Authorization rule did not find %q, findings %q", c.text, c.value, values(fs))
+		}
+	}
+
+	// A bare "Bearer" and its token must be on the same line.
+	if fs := d.Find("Bearer\n" + fakeHex64); hasFinding(fs, "nonaa-bearer-token") {
+		t.Errorf("bearer rule read across a line break: %q", values(fs))
+	}
+
+	notSecret := []string{
+		"the authorization token https://login.example.com/common/oauth2/v2.0/token",
+		"## Authorization\n\nToken refresh_interval_v2_seconds",
+		"// Authorization token\nauthorizationTokenHeader := \"X-Auth\"",
+		"// Set the authorization bearer\n\theaders.Authorization = value",
+		"authorization bearer oauth2-proxy-v7.4.0-linux-amd64",
+		"level=info scheme=bearer trace_id=" + fakeHex32,
+		"bearer spring-security-oauth2-jose-6.2.1",
+		"bearer github.com/golang-jwt/jwt/v5",
+		"Bearer OAuth2AuthorizedClientManager",
+		"Bearer authentication is described in RFC 6750.",
+		"Authorization: Bearer ${TOKEN}",
+		"Authorization: Bearer <token>",
+		"Authorization: Bearer ************************",
+		"Bearer AuthenticationHeaderProvider",
+		"Bearer NONAA_ABCDEFGHIJ",
+		`req.Header.Set("Authorization", "Bearer "+token)`,
+		`fmt.Sprintf("Bearer %s", token)`,
+	}
+	for _, text := range notSecret {
+		if got := d.Find(text); len(got) != 0 {
+			t.Errorf("%q: unexpected findings %q", text, values(got))
+		}
+	}
+}
+
+func hasFinding(fs []Finding, rule string) bool {
+	return slices.ContainsFunc(fs, func(f Finding) bool { return f.RuleID == rule })
 }
 
 func TestPlaceholderIsNotDetectedAgain(t *testing.T) {

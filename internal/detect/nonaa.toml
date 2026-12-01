@@ -17,10 +17,46 @@ keywords = ["://"]
 [[rules]]
 id = "nonaa-authorization-header"
 description = "Credential in an Authorization header (Basic, Bearer, Token)"
-regex = '''(?i)\bauthorization["']?\s*[:=]\s*["']?(?:basic|bearer|token)\s+([A-Za-z0-9._~+/:=-]{16,})'''
+# Browser DevTools and Bruno copy a header as "name<TAB>value", so a tab is
+# allowed as the separator too. That form must stay on one line, so prose
+# such as "authorization token" doesn't take a word from the next line. The
+# value ends on a token character, so a period or colon after it stays outside.
+regex = '''(?i)\bauthorization["']?(?:\s*[:=]\s*["']?(?:basic|bearer|token)\s+|\t[ \t]*["']?(?:basic|bearer|token)[ \t]+)([A-Za-z0-9._~+/:=-]{15,}[A-Za-z0-9_=])'''
 secretGroup = 1
 entropy = 3.0
 keywords = ["authorization"]
+[[rules.allowlists]]
+description = "A URL after the word token, as in: the authorization token https://..."
+regexes = ['''^[A-Za-z][A-Za-z0-9+.-]*://''']
+
+[[rules]]
+id = "nonaa-bearer-token"
+description = "Bearer token without its header name"
+# Entropy 3.0 as in the header rule: short hex tokens and UUIDs stay below 3.5.
+# "=" is allowed only as base64 padding at the end, so in a log line such as
+# "scheme=bearer trace_id=..." the next field is not taken as the token.
+regex = '''(?i)\bbearer[ \t]+([A-Za-z0-9._~+/-]{19,}[A-Za-z0-9_]={0,2})'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["bearer"]
+[[rules.allowlists]]
+description = "Words, package names and class names after the word bearer"
+regexes = [
+  # No digit: AuthenticationHeaderProvider
+  '''^[^0-9]+$''',
+  # Starts with a lower-case word and a separator: spring-security-oauth2-jose-6.2.1,
+  # github.com/golang-jwt/jwt/v5. A UUID can look like that; nonaa-bearer-uuid finds it.
+  '''^[a-z]{3,}[0-9]*[-./]''',
+  # CamelCase words and digits: OAuth2AuthorizedClientManager
+  '''^(?:[A-Z]+[a-z]{2,}|[0-9])+$''',
+]
+
+[[rules]]
+id = "nonaa-bearer-uuid"
+description = "UUID bearer token without its header name, also with a prefix such as HubSpot's pat-na1-"
+regex = '''(?i)\bbearer[ \t]+((?:[A-Za-z0-9]{1,16}[-_]){0,4}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+secretGroup = 1
+keywords = ["bearer"]
 
 [[rules]]
 id = "nonaa-vault-token"

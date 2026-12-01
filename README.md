@@ -171,6 +171,11 @@ Restart Claude Code afterwards. You can then delete the folders
   Consul tokens, Docker Hub, Vikunja, Zammad, Brevo SMTP keys, Azure storage
   keys and SAS signatures, `Authorization` headers, and passwords in URLs
   such as `postgres://user:password@host`.
+- **Bearer tokens**: in `Authorization: Bearer …`, in the tab-separated form
+  that browser DevTools and Bruno copy, and as `Bearer …` without a header
+  name. A bare bearer token must have 20 or more characters and at least one
+  digit. Words, package names and class names after "Bearer", such as
+  "Bearer authentication" or `OAuth2AuthorizedClientManager`, stay readable.
 - **Secrets by name**: in `KEY=value`, `key: value`, and `"key": "value"`,
   NoNaa masks the value when the name contains `PASSWORD`, `SECRET`, `TOKEN`,
   `KEY`, `PASS`, `PWD`, `JWT`, `PRIVATE`, `COOKIE`, `TOTP`, `SALT`,
