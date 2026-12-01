@@ -16,12 +16,12 @@ keywords = ["://"]
 
 [[rules]]
 id = "nonaa-authorization-header"
-description = "Credential in an Authorization header (Basic, Bearer, Token)"
+description = "Credential in an Authorization header (Basic, Bearer, Token, NTLM, Negotiate)"
 # Browser DevTools and Bruno copy a header as "name<TAB>value", so a tab is
 # allowed as the separator too. That form must stay on one line, so prose
 # such as "authorization token" doesn't take a word from the next line. The
 # value ends on a token character, so a period or colon after it stays outside.
-regex = '''(?i)\bauthorization["']?(?:\s*[:=]\s*["']?(?:basic|bearer|token)\s+|\t[ \t]*["']?(?:basic|bearer|token)[ \t]+)([A-Za-z0-9._~+/:=-]{15,}[A-Za-z0-9_=])'''
+regex = '''(?i)\bauthorization["']?(?:\s*[:=]\s*["']?(?:basic|bearer|token|ntlm|negotiate)\s+|\t[ \t]*["']?(?:basic|bearer|token|ntlm|negotiate)[ \t]+)([A-Za-z0-9._~+/:=-]{15,}[A-Za-z0-9_=])'''
 secretGroup = 1
 entropy = 3.0
 keywords = ["authorization"]
@@ -49,6 +49,8 @@ regexes = [
   '''^[a-z]{3,}[0-9]*[-./]''',
   # CamelCase words and digits: OAuth2AuthorizedClientManager
   '''^(?:[A-Z]+[a-z]{2,}|[0-9])+$''',
+  # File paths: ./scripts/get_token2.sh, ~/bin/x, /api/v2/users/12345/tokens
+  '''^(?:\.\.?/|~/|/[a-z0-9_-]+/)''',
 ]
 
 [[rules]]
@@ -57,6 +59,27 @@ description = "UUID bearer token without its header name, also with a prefix suc
 regex = '''(?i)\bbearer[ \t]+((?:[A-Za-z0-9]{1,16}[-_]){0,4}[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
 secretGroup = 1
 keywords = ["bearer"]
+
+[[rules]]
+id = "nonaa-api-key-header"
+description = "API key header in the tab-separated form of browser DevTools and Bruno"
+# The forms with ":" or "=" are found by the key-name rule.
+regex = '''(?i)\b(?:x-api-key|api-key|api_key|apikey|x-auth-token|x-access-token|private-token|ocp-apim-subscription-key)["']?\t[ \t]*["']?([A-Za-z0-9._~+/=-]{7,}[A-Za-z0-9_=])'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["api-key", "api_key", "apikey", "x-auth-token", "x-access-token", "private-token", "ocp-apim-subscription-key"]
+[[rules.allowlists]]
+description = "Words in a documentation table, such as Description or Required, and examples such as Your-Api-Key-Here"
+regexes = ['''^[A-Za-z][a-z]+(?:[A-Z][a-z]+)*$''', '''(?i)^(?:your|my)[-_]''']
+
+[[rules]]
+id = "nonaa-digest-response"
+description = "Response hash of an HTTP Digest Authorization header; it can be cracked to get the password"
+# The rule doesn't look for the word Digest: the header can be long, wrapped,
+# or escaped in JSON. A hex hash after "response=" is masked in any text.
+regex = '''(?i)\bresponse=\\?["']?([0-9a-f]{32,128})\b'''
+secretGroup = 1
+keywords = ["response="]
 
 [[rules]]
 id = "nonaa-vault-token"

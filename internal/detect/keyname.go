@@ -50,8 +50,11 @@ var nonSecretKeyContext = set("CACHE", "MAP", "SORT", "PRIMARY", "FOREIGN", "PAR
 	"LOOKUP", "DICT", "OBJECT", "JSON", "CONFIG", "SETTINGS", "ENV", "CONTEXT", "PUBLIC", "UNIQUE",
 	"INDEX", "IDEMPOTENCY", "GROUP", "SESSION", "STORAGE", "STATE", "QUERY", "RULE", "NAME")
 
-// dummyValues are words used as examples or settings, not secrets.
+// dummyValues are words used as examples or settings, not secrets. The
+// authentication schemes are here too: in "auth: bearer" the value is a
+// setting.
 var dummyValues = set("VALUE", "VALUES", "SECRET", "PASSWORD", "PASSWD", "TOKEN", "KEY", "EXAMPLE",
+	"BEARER", "BASIC", "NTLM", "NEGOTIATE", "DIGEST",
 	"SAMPLE", "DUMMY", "PLACEHOLDER", "REDACTED", "MASKED", "HIDDEN", "EMPTY", "READ", "WRITE",
 	"CHANGEME", "TODO", "TBD", "XXX", "YOUR_KEY", "YOUR_TOKEN", "YOUR_PASSWORD", "YOUR_SECRET")
 
@@ -105,7 +108,7 @@ func FindAssignments(text string) []Assignment {
 			out = append(out, Assignment{Name: text[m[2]:m[3]], Value: value})
 		}
 	}
-	return out
+	return append(out, findPSEnvAssignments(text)...)
 }
 
 // findKeyNameSecrets returns the values of assignments whose name marks a
@@ -226,10 +229,17 @@ var envVarRefRe = regexp.MustCompile(`^\$[A-Z_][A-Z0-9_]*$`)
 // real value. It filters out references, type
 // names, code expressions, YAML block markers and masked dummies.
 func IsSecretValue(v string) bool {
+	return isValueLike(v) && !dottedPathRe.MatchString(v)
+}
+
+// isValueLike reports whether v can be a value: no reference, type name,
+// code expression, YAML block marker or masked dummy. Dotted paths are left
+// to the caller.
+func isValueLike(v string) bool {
 	if isReference(v) || strings.HasPrefix(v, "<") || v == "|" || v == ">" || v == "|-" || v == ">-" {
 		return false
 	}
-	if typeWords[strings.ToUpper(v)] || dummyValues[strings.ToUpper(v)] || strings.ContainsAny(v, "([{") || dottedPathRe.MatchString(v) {
+	if typeWords[strings.ToUpper(v)] || dummyValues[strings.ToUpper(v)] || strings.ContainsAny(v, "([{") {
 		return false
 	}
 	if strings.Trim(v, "*xX.-_ ") == "" || !strings.ContainsFunc(v, isLetterOrDigit) {

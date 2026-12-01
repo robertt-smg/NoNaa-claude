@@ -103,6 +103,9 @@ func (d *Detector) Find(text string) []Finding {
 	for _, v := range findKeyNameSecrets(text) { // already filtered
 		add(KeyNameRuleID, v)
 	}
+	for _, v := range findCookieSecrets(text) {
+		add(CookieRuleID, v)
+	}
 
 	d.cache.put(key, findings)
 	return findings

@@ -176,11 +176,23 @@ Restart Claude Code afterwards. You can then delete the folders
   name. A bare bearer token must have 20 or more characters and at least one
   digit. Words, package names and class names after "Bearer", such as
   "Bearer authentication" or `OAuth2AuthorizedClientManager`, stay readable.
-- **Secrets by name**: in `KEY=value`, `key: value`, and `"key": "value"`,
-  NoNaa masks the value when the name contains `PASSWORD`, `SECRET`, `TOKEN`,
-  `KEY`, `PASS`, `PWD`, `JWT`, `PRIVATE`, `COOKIE`, `TOTP`, `SALT`,
-  `CREDENTIAL`, `AUTH`, and similar words. It skips names such as `KEY_FILE` or
-  `TOKEN_URL`, and references such as `{{ vault_password }}` or `${API_KEY}`.
+- **Other HTTP credentials**: `Authorization` with `Basic`, `Token`, `NTLM`
+  and `Negotiate`, the response hash of a `Digest` header, and API key
+  headers such as `X-Api-Key` or `Ocp-Apim-Subscription-Key`, also in the
+  tab-separated form.
+- **Cookies**: in `Cookie` and `Set-Cookie` headers, also in the tab-separated
+  form and in JSON and HAR files, NoNaa masks each cookie value that looks
+  random. Cookie names, attributes such as `Path=/`, analytics IDs such as
+  `_ga`, URLs, and timestamps stay readable. Cookies after `curl -b` or
+  `curl --cookie` are not found yet.
+- **Secrets by name**: in `KEY=value`, `key: value`, `"key": "value"`, and
+  PowerShell `$env:KEY = 'value'`, NoNaa masks the value when the name contains
+  `PASSWORD`, `SECRET`, `TOKEN`, `KEY`, `PASS`, `PWD`, `JWT`, `PRIVATE`,
+  `COOKIE`, `TOTP`, `SALT`, `CREDENTIAL`, `AUTH`, and similar words. Blanks and
+  tabs around `=` and `:` don't matter. It skips names such as `KEY_FILE` or
+  `TOKEN_URL`, and references such as `{{ vault_password }}`, `${API_KEY}`, or
+  `"$token"` in PowerShell. Example words such as `token`, `password`, `bearer`,
+  or `basic` are no values.
 
 To see which secrets in a file NoNaa would miss, run:
 
