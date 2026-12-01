@@ -148,7 +148,7 @@ func runEnsure(args []string) error {
 		return err
 	}
 	if *hook {
-		_, err := os.Stdout.Write(sessionStartOutput(hookNote(os.Getenv("ANTHROPIC_BASE_URL"), *port)))
+		_, err := os.Stdout.Write(sessionStartOutput(hookNote(os.Getenv, *port)))
 		return err
 	}
 	return nil

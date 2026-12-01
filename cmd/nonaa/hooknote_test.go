@@ -15,7 +15,7 @@ func TestSessionStartOutputCarriesPlaceholderNote(t *testing.T) {
 			AdditionalContext string `json:"additionalContext"`
 		} `json:"hookSpecificOutput"`
 	}
-	if err := json.Unmarshal(sessionStartOutput(hookNote("", 20001)), &got); err != nil {
+	if err := json.Unmarshal(sessionStartOutput(hookNote(env(map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:20001"}), 20001)), &got); err != nil {
 		t.Fatal(err)
 	}
 	if got.HookSpecificOutput.HookEventName != "SessionStart" {
@@ -27,16 +27,26 @@ func TestSessionStartOutputCarriesPlaceholderNote(t *testing.T) {
 	}
 }
 
+func env(vars map[string]string) func(string) string {
+	return func(name string) string { return vars[name] }
+}
+
 func TestHookNoteWarnsOnBypass(t *testing.T) {
-	for baseURL, want := range map[string]string{
-		"":                        placeholderNote,
-		"http://127.0.0.1:20001":  placeholderNote,
-		"http://127.0.0.1:20001/": placeholderNote,
-		"https://gateway.example": bypassNote,
-		"http://127.0.0.1:20002":  bypassNote,
+	const ours = "http://127.0.0.1:20001"
+	for name, c := range map[string]struct {
+		vars map[string]string
+		want string
+	}{
+		"ours":              {map[string]string{"ANTHROPIC_BASE_URL": ours}, placeholderNote},
+		"ours with slash":   {map[string]string{"ANTHROPIC_BASE_URL": ours + "/"}, placeholderNote},
+		"bedrock off":       {map[string]string{"ANTHROPIC_BASE_URL": ours, "CLAUDE_CODE_USE_BEDROCK": "0"}, placeholderNote},
+		"empty (cancelled)": {map[string]string{}, bypassNote},
+		"other gateway":     {map[string]string{"ANTHROPIC_BASE_URL": "https://gateway.example"}, bypassNote},
+		"other port":        {map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:20002"}, bypassNote},
+		"vertex":            {map[string]string{"ANTHROPIC_BASE_URL": ours, "CLAUDE_CODE_USE_VERTEX": "1"}, bypassNote},
 	} {
-		if got := hookNote(baseURL, 20001); got != want {
-			t.Errorf("hookNote(%q) = %.40q", baseURL, got)
+		if got := hookNote(env(c.vars), 20001); got != c.want {
+			t.Errorf("%s: got %.50q, want %.50q", name, got, c.want)
 		}
 	}
 }

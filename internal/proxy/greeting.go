@@ -29,11 +29,11 @@ var (
 	greetingAnywhereRe = regexp.MustCompile(`(?i)(hello|hallo|hi|hey)(\s|\\[nrt]|[,!])+(n[ao]naa|nonna)`)
 )
 
-// noteSource returns the note for the turn that starts at message index
-// turn with the given content bytes. The proxy gives the same note to every
-// request of a turn, so the prompt cache stays valid and the request number
-// in the note stays the one of the first request.
-type noteSource func(turn int, content []byte) string
+// noteSource returns the note for a greeting turn. The key names the
+// session, the turn, and the greeting text. The proxy gives the same note to
+// every request of a turn, so the prompt cache stays valid and the request
+// number in the note stays the one of the first request.
+type noteSource func(key string) string
 
 const systemReminderTag = "<system-reminder>"
 
@@ -45,7 +45,7 @@ type statusFacts struct {
 	Now     time.Time
 	Port    int
 	Known   int // values in the vault
-	Masked  int // strings masked in this request
+	Masked  int // strings masked in the request that creates the note
 }
 
 func isGreeting(text string) bool { return greetingRe.MatchString(text) }
@@ -54,30 +54,38 @@ func isGreeting(text string) bool { return greetingRe.MatchString(text) }
 // good enough.
 const maxNotes = 64
 
-// noteCache keeps the note of each greeting turn, keyed by the message
-// index and a hash of the masked message, so it holds no secret values.
+// noteTTL ends the reuse of a note, so an old note never comes back much
+// later.
+const noteTTL = time.Hour
+
+// noteCache keeps the note of each greeting turn. Its keys are SHA-256
+// hashes, and its notes hold only counts and times.
 type noteCache struct {
 	mu    sync.Mutex
-	notes map[string]string
+	notes map[[sha256.Size]byte]cachedNote
+}
+
+type cachedNote struct {
+	text    string
+	created time.Time
 }
 
 // source returns a noteSource that creates a note from f for a new turn and
 // returns the stored note for a known one.
 func (c *noteCache) source(f statusFacts) noteSource {
-	return func(turn int, content []byte) string {
-		sum := sha256.Sum256(content)
-		key := fmt.Sprintf("%d:%x", turn, sum)
+	return func(key string) string {
+		sum := sha256.Sum256([]byte(key))
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if note, ok := c.notes[key]; ok {
-			return note
+		if n, ok := c.notes[sum]; ok && f.Now.Sub(n.created) < noteTTL {
+			return n.text
 		}
 		if c.notes == nil || len(c.notes) >= maxNotes {
-			c.notes = map[string]string{}
+			c.notes = map[[sha256.Size]byte]cachedNote{}
 		}
-		note := statusNote(f)
-		c.notes[key] = note
-		return note
+		text := statusNote(f)
+		c.notes[sum] = cachedNote{text: text, created: f.Now}
+		return text
 	}
 }
 
@@ -100,7 +108,13 @@ func addStatus(masked []byte, noteFor noteSource) ([]byte, bool, error) {
 	if content == nil {
 		return masked, false, nil
 	}
-	note := func() string { return noteFor(turn, masked[content.Start:content.End]) }
+	// The key leaves out cache_control and other markers that Claude Code
+	// moves between requests of the same turn.
+	session := ""
+	if meta := root.Get("metadata"); meta != nil && meta.Kind == jsontree.Object {
+		session = meta.GetString("user_id")
+	}
+	note := func(text string) string { return noteFor(fmt.Sprintf("%s|%d|%s", session, turn, text)) }
 	var edit jsontree.Edit
 	switch content.Kind {
 	case jsontree.String:
@@ -108,7 +122,7 @@ func addStatus(masked []byte, noteFor noteSource) ([]byte, bool, error) {
 			return masked, false, nil
 		}
 		edit = jsontree.Edit{Start: content.Start, End: content.End,
-			Text: jsontree.EncodeString(content.Str + "\n\n" + note())}
+			Text: jsontree.EncodeString(content.Str + "\n\n" + note(content.Str))}
 	case jsontree.Array:
 		block := greetingBlock(content)
 		if block == nil {
@@ -117,7 +131,7 @@ func addStatus(masked []byte, noteFor noteSource) ([]byte, bool, error) {
 		// A new text block right after the user's block, so the user's text
 		// stays byte-identical.
 		edit = jsontree.Edit{Start: block.End, End: block.End,
-			Text: append([]byte(`,{"type":"text","text":`), append(jsontree.EncodeString(note()), '}')...)}
+			Text: append([]byte(`,{"type":"text","text":`), append(jsontree.EncodeString(note(block.GetString("text"))), '}')...)}
 	default:
 		return masked, false, nil
 	}
@@ -186,7 +200,7 @@ func statusNote(f statusFacts) string {
 	return fmt.Sprintf("[Note from NoNaa, the local secret-masking proxy on this PC. Only you see this note, not the user. "+
 		"The user greeted NoNaa. Answer as NoNaa, in a warm, grandmotherly voice, and give these facts: "+
 		"request #%d, version %s, running since %s (age %s), port %d, "+
-		"secrets known %d, text parts masked in this request %d. "+
+		"secrets known %d, text parts masked in the first request of this turn %d. "+
 		"Tell the user that the line of request #%d in the NoNaa log proves that this answer came through NoNaa.]",
 		f.Seq, f.Version, f.Started.Format("2006-01-02 15:04"), age(f.Now.Sub(f.Started)), f.Port,
 		f.Known, f.Masked, f.Seq)

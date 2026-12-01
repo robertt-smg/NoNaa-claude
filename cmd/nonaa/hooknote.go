@@ -20,14 +20,24 @@ const placeholderNote = `NoNaa is active in this session. NoNaa is a local proxy
 
 // bypassNote warns when the session sends its requests somewhere else, for
 // example because a project setting overrides ANTHROPIC_BASE_URL.
-const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this PC: this session does NOT go through NoNaa, because ANTHROPIC_BASE_URL points somewhere else. Secrets in this session are not masked. Tell the user this at the start of your first answer.`
+const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this PC: this session does NOT go through NoNaa, because ANTHROPIC_BASE_URL or a cloud provider setting sends it somewhere else. Secrets in this session are not masked. Tell the user this at the start of your first answer.`
 
-// hookNote picks the note for a session whose ANTHROPIC_BASE_URL is
-// baseURL. An empty value can't be judged, because Claude Code may not pass
-// it to hooks, so it gets the normal note.
-func hookNote(baseURL string, port int) string {
-	if baseURL != "" && strings.TrimRight(baseURL, "/") != install.BaseURL(port) {
+// otherProviders are the Claude Code variables that send a session to a
+// cloud provider instead of ANTHROPIC_BASE_URL.
+var otherProviders = []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
+
+// hookNote picks the note for a session. A hook process inherits the
+// session's environment, including the settings "env", so getenv shows where
+// the session sends its requests. An empty ANTHROPIC_BASE_URL means that a
+// setting cancelled it, and the session goes to the Anthropic API directly.
+func hookNote(getenv func(string) string, port int) string {
+	if strings.TrimRight(getenv("ANTHROPIC_BASE_URL"), "/") != install.BaseURL(port) {
 		return bypassNote
+	}
+	for _, name := range otherProviders {
+		if v := strings.ToLower(getenv(name)); v != "" && v != "0" && v != "false" {
+			return bypassNote
+		}
 	}
 	return placeholderNote
 }

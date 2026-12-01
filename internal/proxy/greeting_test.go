@@ -126,7 +126,7 @@ func TestCountTokensGetsNoNote(t *testing.T) {
 	}
 }
 
-var fixedNote noteSource = func(int, []byte) string { return statusNote(testFacts) }
+var fixedNote noteSource = func(string) string { return statusNote(testFacts) }
 
 func TestNoteStaysTheSameWithinATurn(t *testing.T) {
 	var cache noteCache
@@ -159,5 +159,32 @@ func TestGreetingAcrossALineBreak(t *testing.T) {
 	body := `{` + tools + `,"messages":[{"role":"user","content":"hello\nNoNaa"}]}`
 	if _, added, err := addStatus([]byte(body), fixedNote); err != nil || !added {
 		t.Errorf("added=%v err=%v", added, err)
+	}
+}
+
+func TestNoteIgnoresMovingCacheControlAndSeparatesSessions(t *testing.T) {
+	var cache noteCache
+	meta := func(session string) string { return `"metadata":{"user_id":"` + session + `"},` }
+	first := `{` + meta("s1") + tools + `,"messages":[{"role":"user","content":[` +
+		`{"type":"text","text":"hello nonaa","cache_control":{"type":"ephemeral"}}]}]}`
+	later := `{` + meta("s1") + tools + `,"messages":[{"role":"user","content":[{"type":"text","text":"hello nonaa"}]},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Read","input":{}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"x","cache_control":{"type":"ephemeral"}}]}]}`
+	other := strings.Replace(first, `"s1"`, `"s2"`, 1)
+	f1, f2, f3 := testFacts, testFacts, testFacts
+	f2.Seq, f3.Seq = 58, 59
+	out1, _, _ := addStatus([]byte(first), cache.source(f1))
+	out2, _, _ := addStatus([]byte(later), cache.source(f2))
+	out3, _, _ := addStatus([]byte(other), cache.source(f3))
+	if !strings.Contains(string(out1), "request #57") || !strings.Contains(string(out2), "request #57") {
+		t.Errorf("note changed within the turn: %s | %s", out1, out2)
+	}
+	if !strings.Contains(string(out3), "request #59") {
+		t.Errorf("another session reused the note: %s", out3)
+	}
+	f4 := testFacts
+	f4.Seq, f4.Now = 60, testFacts.Now.Add(2*noteTTL)
+	if out4, _, _ := addStatus([]byte(first), cache.source(f4)); !strings.Contains(string(out4), "request #60") {
+		t.Errorf("an expired note came back: %s", out4)
 	}
 }
