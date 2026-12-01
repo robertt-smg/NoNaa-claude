@@ -97,6 +97,11 @@ func runServe(args []string) error {
 	toStderr := fs.Bool("stderr", false, "log to stderr instead of the log file")
 	fs.Parse(args)
 
+	if *dumpDir != "" {
+		if err := os.MkdirAll(*dumpDir, 0o700); err != nil {
+			return err
+		}
+	}
 	paths, err := install.DefaultPaths()
 	if err != nil {
 		return err
@@ -136,31 +141,42 @@ func runServe(args []string) error {
 func runEnsure(args []string) error {
 	fs := flag.NewFlagSet("ensure", flag.ExitOnError)
 	port := portFlag(fs)
+	hook := fs.Bool("hook", false, "on success, print the placeholder note as SessionStart hook output")
 	fs.Parse(args)
 
-	switch _, result := probe(*port); result {
+	if err := startIfNeeded(*port); err != nil {
+		return err
+	}
+	if *hook {
+		os.Stdout.Write(sessionStartOutput())
+	}
+	return nil
+}
+
+func startIfNeeded(port int) error {
+	switch _, result := probe(port); result {
 	case ours:
 		return nil
 	case foreign:
 		return fmt.Errorf("port %d is used by another program that is not your NoNaa; "+
-			"Claude Code would send your data there. Stop that program or run \"nonaa uninstall\"", *port)
+			"Claude Code would send your data there. Stop that program or run \"nonaa uninstall\"", port)
 	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(self, "serve", "-port", fmt.Sprint(*port))
+	cmd := exec.Command(self, "serve", "-port", fmt.Sprint(port))
 	detach(cmd) // no shared stdio, so the hook does not wait for the server
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	cmd.Process.Release()
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
-		if _, result := probe(*port); result == ours {
+		if _, result := probe(port); result == ours {
 			return nil
 		}
 	}
-	return fmt.Errorf("NoNaa did not start on port %d; see the log file", *port)
+	return fmt.Errorf("NoNaa did not start on port %d; see the log file", port)
 }
 
 func runInstall(args []string) error {

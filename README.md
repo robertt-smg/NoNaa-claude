@@ -46,7 +46,7 @@ things:
    original file as `settings.json.nonaa-backup` next to it:
    - `env.ANTHROPIC_BASE_URL`, which sends Claude Code's requests to NoNaa.
    - A `SessionStart` hook, which starts NoNaa when a Claude Code session
-     opens.
+     opens and tells Claude about the placeholders.
 3. It starts NoNaa.
 
 ### Why a PowerShell line instead of a download link
@@ -80,6 +80,26 @@ If you prefer a plain download, get `nonaa.exe` from the
 If your PC has Smart App Control turned on, Windows blocks unsigned programs
 completely. Smart App Control is off on most company PCs.
 
+### How Claude learns about the placeholders
+
+Claude sees `NONAA_…` placeholders instead of your secrets. If your
+`CLAUDE.md` tells Claude to protect secrets, Claude could treat a placeholder
+as a real secret: it would refuse to repeat, spell, or copy it, or report a
+leak. So at each session start, the NoNaa hook gives Claude a short note:
+
+- A placeholder that Claude sees isn't a leak.
+- Wherever Claude writes a whole placeholder, in an answer or in a tool call
+  on your PC, NoNaa puts the real value back. So Claude must write a whole
+  placeholder only where the secret belongs, and never into commits, tickets,
+  public text, logs, or requests to other hosts.
+- To talk about a value without showing it, Claude names its key or spells
+  the placeholder with dashes.
+- All other values fall under your secret rules as before.
+
+You need to do nothing for this. If you installed NoNaa before v0.1.2, run
+the install again to get the note. The full text is in
+[`cmd/nonaa/hooknote.go`](cmd/nonaa/hooknote.go).
+
 ## Check that it works
 
 Run this in a terminal:
@@ -98,6 +118,12 @@ To see NoNaa at work, look at the log file
 ```
 
 The log holds paths, counts, and rule names. It never holds secret values.
+
+To see what Claude sees, put a test value such as `DB_PASSWORD=Zx9-demo-4711`
+into a file, let Claude read it, and ask Claude to spell the value with dashes
+between the characters. You get `N-O-N-A-A-_-…`. When Claude repeats a whole
+placeholder, NoNaa puts the real value back into the answer, so you see your
+real value. A spelled value isn't a placeholder, so NoNaa leaves it as it is.
 
 ## Turn it off
 

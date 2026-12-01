@@ -85,7 +85,9 @@ func Port(owner string) int {
 func BaseURL(port int) string { return fmt.Sprintf("http://127.0.0.1:%d", port) }
 
 // HookArgs are the arguments of the SessionStart hook.
-func HookArgs(port int) []string { return []string{"ensure", "-port", fmt.Sprint(port)} }
+func HookArgs(port int) []string {
+	return []string{"ensure", "-port", fmt.Sprint(port), "-hook"}
+}
 
 // CopyExe copies the running program to dst, unless it already runs from there.
 func CopyExe(src, dst string) error {

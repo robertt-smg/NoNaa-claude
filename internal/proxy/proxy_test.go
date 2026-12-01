@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log"
 	"net/http"
@@ -212,5 +213,22 @@ func TestForeignHostIsRejected(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden || seen.path != "" {
 		t.Errorf("status=%d", resp.StatusCode)
+	}
+}
+
+func TestCanceledRequestIsLoggedAsCanceled(t *testing.T) {
+	target, _ := url.Parse("http://127.0.0.1:1")
+	var logBuf bytes.Buffer
+	srv := New(Config{Upstream: target, Log: log.New(&logBuf, "", 0), Owner: "me", AuthKey: testAuthKey})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the client gave up, as Claude Code does with extra /api/hello checks
+	req := httptest.NewRequest(http.MethodHead, "/api/hello", nil).WithContext(ctx)
+	req.Host = "127.0.0.1:20001"
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	got := logBuf.String()
+	if rec.Code != statusClientClosed || !strings.Contains(got, "status=499") ||
+		!strings.Contains(got, "canceled by client") || strings.Contains(got, "upstream error") {
+		t.Errorf("status=%d log=%q", rec.Code, got)
 	}
 }

@@ -89,6 +89,10 @@ type Server struct {
 
 type seqKey struct{}
 
+// statusClientClosed is the log status for requests that the client canceled
+// (nginx uses the same code).
+const statusClientClosed = 499
+
 // New returns a Server.
 func New(cfg Config) *Server {
 	s := &Server{cfg: cfg}
@@ -102,6 +106,12 @@ func New(cfg Config) *Server {
 		FlushInterval:  -1,
 		ModifyResponse: s.modifyResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() != nil {
+				// Claude Code starts several connection checks and cancels
+				// the extra ones. The client is gone, so nobody reads this.
+				w.WriteHeader(statusClientClosed)
+				return
+			}
 			s.cfg.Log.Printf("#%d upstream error: %v", seqOf(r.Context()), err)
 			writeError(w, http.StatusBadGateway, "api_error", "NoNaa could not reach the Anthropic API: "+err.Error())
 		},
@@ -144,6 +154,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"NoNaa blocks requests with content to "+r.URL.Path+" because it cannot inspect them")
 	default:
 		s.rp.ServeHTTP(rec, r)
+	}
+	if rec.status == statusClientClosed {
+		note = strings.TrimSpace(note + " canceled by client")
 	}
 	s.cfg.Log.Printf("#%d %s %s status=%d dur=%s %s", seq, r.Method, r.URL.Path, rec.status,
 		time.Since(start).Round(time.Millisecond), note)
