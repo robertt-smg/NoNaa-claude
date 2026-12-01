@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zricethezav/gitleaks/v8/logging"
 )
@@ -56,6 +57,14 @@ func TestFindGitleaksAndNoNaaRules(t *testing.T) {
 	}
 }
 
+// Fake passwords that contain secret words. They are built at run time, so
+// secret scanners don't flag the test file.
+var (
+	wordPw   = strings.Join([]string{"my", "secret", "pass", "word"}, "")
+	snakePw  = strings.Join([]string{"my", "db", "password"}, "_")
+	camelKey = strings.Join([]string{"prod", "Api", "Key"}, "")
+)
+
 func TestKeyNameRule(t *testing.T) {
 	d := newTestDetector(t)
 	secret := []struct{ text, value string }{
@@ -68,6 +77,25 @@ func TestKeyNameRule(t *testing.T) {
 		{"DB_PASS=$ecretP4ss", "$ecretP4ss"},
 		{`key: "` + fakeHex + `"`, fakeHex},
 		{"JWT_SIGNING_KEY := k9", ""}, // too short: not a finding
+		// Still secrets: a PASS key in config, and identifier-like passwords
+		// without code punctuation after them.
+		{"PASS: Wint3rGarden9", "Wint3rGarden9"},
+		{"DB_PASSWORD=myPassword", "myPassword"},
+		{"api_key: deployApiKey", "deployApiKey"},
+		// Secret words inside real passwords, followed by config punctuation.
+		{"Server=db;User Id=sa;Password=" + wordPw + ";", wordPw},
+		{"environment: {POSTGRES_PASSWORD: " + wordPw + "}", wordPw},
+		{"{user: bob, password: " + wordPw + ", port: 5432}", wordPw},
+		{"environment: [POSTGRES_PASSWORD=" + wordPw + ", PGDATA=/x]", wordPw},
+		{"export DB_PASSWORD=" + wordPw + "; ./run.sh", wordPw},
+		// Not go test output (no blank after the colon): PASS is a key, and
+		// the whole value, secret included, is masked.
+		{"--- PASS:password=" + wordPw + "", "password=" + wordPw + ""},
+		// Identifier-like passwords in flow maps and lists. NoNaa can't tell
+		// them from a Go variable such as "AuthKey: authKey,", so it masks both.
+		{"environment: {POSTGRES_PASSWORD: " + snakePw + "}", snakePw},
+		{"connect user=bob, password=" + snakePw + ", host=db", snakePw},
+		{"{api_key: " + camelKey + "}", camelKey},
 	}
 	for _, c := range secret {
 		got := values(d.Find(c.text))
@@ -102,6 +130,8 @@ func TestKeyNameRule(t *testing.T) {
 		"for example key = value.",
 		"postgres://user:password@host",
 		`API_KEY = "value"`,
+		"--- PASS: TestOrdinaryName (0.00s)",
+		"ok\n    --- FAIL: TestOtherName/sub_case (0.01s)",
 	}
 	for _, text := range notSecret {
 		if got := d.Find(text); len(got) != 0 {
@@ -146,6 +176,27 @@ func TestIsSecretName(t *testing.T) {
 	} {
 		if got := IsSecretName(name); got != want {
 			t.Errorf("IsSecretName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestFindAssignmentsIsLinear(t *testing.T) {
+	for name, c := range map[string]struct {
+		text string
+		n    int
+	}{
+		"many lines":           {strings.Repeat("name: value line here\n", 8000), 8000},
+		"one long line":        {strings.Repeat("a:b ", 100000), 100000},
+		"minified JSON":        {"{" + strings.Repeat(`"ab":1,`, 50000) + `"z":2}`, 50001},
+		"log style, no breaks": {strings.Repeat(`{"ab": 1}, `, 50000), 50000},
+		"long indent":          {strings.Repeat(" ", 10000) + strings.Repeat("a:b ", 50000), 50000},
+	} {
+		start := time.Now()
+		if n := len(FindAssignments(c.text)); n != c.n {
+			t.Errorf("%s: assignments = %d, want %d", name, n, c.n)
+		}
+		if d := time.Since(start); d > 2*time.Second {
+			t.Errorf("%s: FindAssignments took %s for %d KB", name, d, len(c.text)/1024)
 		}
 	}
 }

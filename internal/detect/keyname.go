@@ -15,9 +15,13 @@ type Assignment struct {
 	Value string
 }
 
+// testOutputRe matches the start of a "go test -v" status line up to the
+// test name. PASS there is a result, not a password.
+var testOutputRe = regexp.MustCompile(`^[ \t]*--- (?:PASS|FAIL|SKIP):[ \t]+$`)
+
 // assignRe finds the name and operator of an assignment in these forms:
 // KEY=value, export KEY=value, key: value, "key": "value", key="value",
-// key := value, key => value. The value is read by readValue.
+// key := value, key => value. FindAssignments reads the value.
 var assignRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])(?:export[ \t]+)?["']?([A-Za-z_][A-Za-z0-9_.-]{0,80})["']?[ \t]*(?::=|=>|=|:)[ \t]*`)
 
 // secretTokens mark a name as secret when one of its tokens equals them.
@@ -58,13 +62,47 @@ var typeWords = set("STRING", "STR", "INT", "BOOL", "BOOLEAN", "NUMBER", "ANY", 
 
 var dottedPathRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+$`)
 
-// FindAssignments returns all assignments in text, secret or not.
+// FindAssignments returns all assignments in text, secret or not. The
+// matches come in order, so the line start and the next whitespace are
+// tracked forward, and the cost stays linear also for text without line
+// breaks or spaces.
 func FindAssignments(text string) []Assignment {
 	var out []Assignment
+	lineStart, scanned := 0, 0
+	nextSpace, checkedLine := -1, -1
 	for _, m := range assignRe.FindAllStringSubmatchIndex(text, -1) {
-		name := text[m[2]:m[3]]
-		if value, ok := readValue(text[m[1]:]); ok {
-			out = append(out, Assignment{Name: name, Value: value})
+		if i := strings.LastIndexByte(text[scanned:m[0]], '\n'); i >= 0 {
+			lineStart = scanned + i + 1
+		}
+		scanned = m[0]
+		start := m[1]
+		// Only the first match of a line can be the PASS of a go test status
+		// line. Checking only there keeps long indented lines linear.
+		if lineStart != checkedLine {
+			checkedLine = lineStart
+			if testOutputRe.MatchString(text[lineStart:start]) {
+				continue
+			}
+		}
+		rest := text[start:]
+		if rest == "" {
+			continue
+		}
+		if rest[0] != '"' && rest[0] != '\'' {
+			// An unquoted value ends at the next whitespace.
+			if nextSpace < start {
+				nextSpace = len(text)
+				if i := strings.IndexAny(rest, " \t\r\n"); i >= 0 {
+					nextSpace = start + i
+				}
+			}
+			if value := trimUnquoted(text[start:nextSpace]); value != "" {
+				out = append(out, Assignment{Name: text[m[2]:m[3]], Value: value})
+			}
+			continue
+		}
+		if value, ok := readValue(rest); ok {
+			out = append(out, Assignment{Name: text[m[2]:m[3]], Value: value})
 		}
 	}
 	return out
@@ -142,31 +180,26 @@ func nameTokens(name string) []string {
 	return tokens
 }
 
-// readValue reads a quoted or unquoted value at the start of s.
+// readValue reads the quoted value at the start of s. s must start with a
+// quote. It stops at the end of the line.
 func readValue(s string) (string, bool) {
-	if s == "" {
-		return "", false
-	}
-	if q := s[0]; q == '"' || q == '\'' {
-		for i := 1; i < len(s); i++ {
-			switch s[i] {
-			case '\\':
-				i++
-			case '\n':
-				return "", false
-			case q:
-				return s[1:i], true
-			}
+	q := s[0]
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '\n':
+			return "", false
+		case q:
+			return s[1:i], true
 		}
-		return "", false
 	}
-	end := strings.IndexAny(s, " \t\r\n")
-	if end < 0 {
-		end = len(s)
-	}
-	value := strings.TrimRight(s[:end], ",;)}].`'\"")
-	return value, value != ""
+	return "", false
 }
+
+// trimUnquoted removes trailing punctuation from an unquoted value that
+// ends at the next whitespace.
+func trimUnquoted(s string) string { return strings.TrimRight(s, ",;)}].`'\"") }
 
 // isDummy reports whether v is an example word such as "value" or "password".
 func isDummy(v string) bool { return dummyValues[strings.ToUpper(v)] }
