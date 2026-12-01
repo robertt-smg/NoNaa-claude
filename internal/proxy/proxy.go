@@ -82,9 +82,10 @@ type Config struct {
 
 // Server is the NoNaa HTTP handler.
 type Server struct {
-	cfg Config
-	rp  *httputil.ReverseProxy
-	seq atomic.Int64
+	cfg     Config
+	rp      *httputil.ReverseProxy
+	seq     atomic.Int64
+	started time.Time
 }
 
 type seqKey struct{}
@@ -95,7 +96,7 @@ const statusClientClosed = 499
 
 // New returns a Server.
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg}
+	s := &Server{cfg: cfg, started: time.Now()}
 	s.rp = &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(cfg.Upstream)
@@ -176,13 +177,26 @@ func (s *Server) maskRequest(w http.ResponseWriter, r *http.Request, seq int64) 
 		writeError(w, http.StatusBadRequest, "invalid_request_error", "NoNaa could not inspect this request, so it was not sent")
 		return "rejected: body is not valid JSON", false
 	}
+	note := describe(stats)
+	if r.URL.Path == "/v1/messages" {
+		facts := statusFacts{Seq: seq, Version: s.cfg.Version, Started: s.started, Now: time.Now(),
+			Port: s.cfg.Port, Known: s.cfg.Masker.KnownSecrets(), Masked: stats.Changed}
+		// Only the masked body goes in. On an error the masked body goes out
+		// without the note.
+		if withNote, added, err := addStatus(masked, facts); err != nil {
+			note += " status note failed"
+		} else if added {
+			masked = withNote
+			note += " status note added"
+		}
+	}
 	if s.cfg.DumpDir != "" {
 		s.dump(seq, masked)
 	}
 	r.Body = io.NopCloser(bytes.NewReader(masked))
 	r.ContentLength = int64(len(masked))
 	r.Header.Set("Content-Length", fmt.Sprint(len(masked)))
-	return describe(stats), true
+	return note, true
 }
 
 func (s *Server) modifyResponse(resp *http.Response) error {

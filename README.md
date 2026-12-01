@@ -110,6 +110,24 @@ Run this in a terminal:
 
 `Installed: true` and `Running: yes` mean NoNaa protects your sessions.
 
+### Say hello
+
+To check a session from inside Claude Code, start a prompt with
+"hello NoNaa", for example:
+
+```
+hello NoNaa, how old are you?
+```
+
+NoNaa adds a short status note to this request, and Claude answers with
+NoNaa's version, age, port, the number of secrets it knows, and the request
+number. Only NoNaa can add this note. To be sure, look for the request number
+in the log: its line ends with `status note added`. If Claude doesn't know the
+version, the session doesn't go through NoNaa.
+
+NoNaa also understands "hallo", "hi", and "hey", and the spellings "Nanaa"
+and "Nonna".
+
 To see NoNaa at work, look at the log file
 `%LOCALAPPDATA%\NoNaa\nonaa.log`. Each request has a line like this:
 

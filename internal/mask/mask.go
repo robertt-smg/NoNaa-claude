@@ -47,6 +47,9 @@ func New(f Finder, v *vault.Vault) *Masker {
 	return &Masker{finder: f, vault: v}
 }
 
+// KnownSecrets returns the number of values that NoNaa masks.
+func (m *Masker) KnownSecrets() int { return m.vault.Len() }
+
 // skippedBlocks are content block types that never hold maskable text, or
 // whose content must stay unchanged.
 var skippedBlocks = map[string]bool{
