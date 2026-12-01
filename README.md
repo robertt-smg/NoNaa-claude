@@ -96,6 +96,10 @@ leak. So at each session start, the NoNaa hook gives Claude a short note:
   the placeholder with dashes.
 - All other values fall under your secret rules as before.
 
+If the session sends its requests somewhere else, for example because a
+project setting overrides `ANTHROPIC_BASE_URL`, the hook tells Claude instead
+that this session isn't protected, and Claude tells you.
+
 You need to do nothing for this. If you installed NoNaa before v0.1.2, run
 the install again to get the note. The full text is in
 [`cmd/nonaa/hooknote.go`](cmd/nonaa/hooknote.go).
@@ -120,10 +124,11 @@ hello NoNaa, how old are you?
 ```
 
 NoNaa adds a short status note to this request, and Claude answers with
-NoNaa's version, age, port, the number of secrets it knows, and the request
-number. Only NoNaa can add this note. To be sure, look for the request number
-in the log: its line ends with `status note added`. If Claude doesn't know the
-version, the session doesn't go through NoNaa.
+NoNaa's version, age, port, the number of secrets it knows, the number of
+text parts masked in the request, and the request number. The proof is the
+log: look for the request number there, and check that its line ends with
+`status note added`. If Claude doesn't know the version, the session doesn't
+go through NoNaa.
 
 NoNaa also understands "hallo", "hi", and "hey", and the spellings "Nanaa"
 and "Nonna".

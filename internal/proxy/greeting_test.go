@@ -29,7 +29,7 @@ func TestIsGreeting(t *testing.T) {
 
 func TestAddStatusStringContent(t *testing.T) {
 	body := `{` + tools + `,"messages":[{"role":"user","content":"hello NoNaa, how old are you?"}]}`
-	out, added, err := addStatus([]byte(body), testFacts)
+	out, added, err := addStatus([]byte(body), fixedNote)
 	if err != nil || !added {
 		t.Fatalf("added=%v err=%v", added, err)
 	}
@@ -47,7 +47,7 @@ func TestAddStatusStringContent(t *testing.T) {
 func TestAddStatusBlockContentKeepsUserBlock(t *testing.T) {
 	user := `{"type":"text","text":"Hello nonaa!","cache_control":{"type":"ephemeral"}}`
 	body := `{` + tools + `,"messages":[{"role":"user","content":[` + user + `]}]}`
-	out, added, err := addStatus([]byte(body), testFacts)
+	out, added, err := addStatus([]byte(body), fixedNote)
 	if err != nil || !added {
 		t.Fatalf("added=%v err=%v", added, err)
 	}
@@ -65,7 +65,7 @@ func TestAddStatusFindsTurnStartAfterToolCalls(t *testing.T) {
 		`{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Read","input":{}}]},` +
 		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"hello nonaa from a file"},` +
 		`{"type":"text","text":"<system-reminder>y</system-reminder>"}]}]}`
-	out, added, err := addStatus([]byte(body), testFacts)
+	out, added, err := addStatus([]byte(body), fixedNote)
 	if err != nil || !added {
 		t.Fatalf("added=%v err=%v", added, err)
 	}
@@ -85,7 +85,7 @@ func TestAddStatusSkips(t *testing.T) {
 			`{"type":"tool_result","tool_use_id":"t","content":"hello nonaa"}]}]}`,
 		"not at the start": `{` + tools + `,"messages":[{"role":"user","content":"please say hello nonaa"}]}`,
 	} {
-		out, added, err := addStatus([]byte(body), testFacts)
+		out, added, err := addStatus([]byte(body), fixedNote)
 		if err != nil || added || string(out) != body {
 			t.Errorf("%s: added=%v err=%v out=%s", name, added, err, out)
 		}
@@ -123,5 +123,41 @@ func TestCountTokensGetsNoNote(t *testing.T) {
 	resp.Body.Close()
 	if seen.body != body {
 		t.Errorf("count_tokens body changed: %s", seen.body)
+	}
+}
+
+var fixedNote noteSource = func(int, []byte) string { return statusNote(testFacts) }
+
+func TestNoteStaysTheSameWithinATurn(t *testing.T) {
+	var cache noteCache
+	first := `{` + tools + `,"messages":[{"role":"user","content":"hello nonaa"}]}`
+	later := `{` + tools + `,"messages":[{"role":"user","content":"hello nonaa"},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Read","input":{}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"x"}]}]}`
+	f1, f2 := testFacts, testFacts
+	f2.Seq = 58
+	out1, _, _ := addStatus([]byte(first), cache.source(f1))
+	out2, _, _ := addStatus([]byte(later), cache.source(f2))
+	note := func(b []byte) string {
+		root, _ := jsontree.Parse(b)
+		return root.Get("messages").Elems[0].GetString("content")
+	}
+	if note(out1) != note(out2) || !strings.Contains(note(out2), "request #57") {
+		t.Errorf("note changed within the turn:\n%s\n%s", note(out1), note(out2))
+	}
+	// The same greeting as a new turn gets a new note.
+	next := `{` + tools + `,"messages":[{"role":"user","content":"hello nonaa"},{"role":"assistant","content":"hi"},` +
+		`{"role":"user","content":"hello nonaa"}]}`
+	out3, _, _ := addStatus([]byte(next), cache.source(f2))
+	root, _ := jsontree.Parse(out3)
+	if !strings.Contains(root.Get("messages").Elems[2].GetString("content"), "request #58") {
+		t.Errorf("new turn reused the old note: %s", out3)
+	}
+}
+
+func TestGreetingAcrossALineBreak(t *testing.T) {
+	body := `{` + tools + `,"messages":[{"role":"user","content":"hello\nNoNaa"}]}`
+	if _, added, err := addStatus([]byte(body), fixedNote); err != nil || !added {
+		t.Errorf("added=%v err=%v", added, err)
 	}
 }

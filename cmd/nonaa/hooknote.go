@@ -1,6 +1,11 @@
 package main
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/robertt-smg/NoNaa-claude/internal/install"
+)
 
 // placeholderNote tells Claude what NONAA_ placeholders are. Without it, a
 // Claude with strict secret rules refuses to repeat or copy placeholders. It
@@ -13,13 +18,27 @@ const placeholderNote = `NoNaa is active in this session. NoNaa is a local proxy
 - Tools that run on Anthropic's side, such as web search, get the placeholder.
 - Treat every value that isn't a placeholder as before.`
 
-// sessionStartOutput is the hook output that adds placeholderNote to the
-// context of a new Claude Code session.
-func sessionStartOutput() []byte {
+// bypassNote warns when the session sends its requests somewhere else, for
+// example because a project setting overrides ANTHROPIC_BASE_URL.
+const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this PC: this session does NOT go through NoNaa, because ANTHROPIC_BASE_URL points somewhere else. Secrets in this session are not masked. Tell the user this at the start of your first answer.`
+
+// hookNote picks the note for a session whose ANTHROPIC_BASE_URL is
+// baseURL. An empty value can't be judged, because Claude Code may not pass
+// it to hooks, so it gets the normal note.
+func hookNote(baseURL string, port int) string {
+	if baseURL != "" && strings.TrimRight(baseURL, "/") != install.BaseURL(port) {
+		return bypassNote
+	}
+	return placeholderNote
+}
+
+// sessionStartOutput is the hook output that adds note to the context of a
+// new Claude Code session.
+func sessionStartOutput(note string) []byte {
 	out, _ := json.Marshal(map[string]any{
 		"hookSpecificOutput": map[string]string{
 			"hookEventName":     "SessionStart",
-			"additionalContext": placeholderNote,
+			"additionalContext": note,
 		},
 	})
 	return out

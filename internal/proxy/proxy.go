@@ -86,6 +86,7 @@ type Server struct {
 	rp      *httputil.ReverseProxy
 	seq     atomic.Int64
 	started time.Time
+	notes   noteCache
 }
 
 type seqKey struct{}
@@ -183,7 +184,7 @@ func (s *Server) maskRequest(w http.ResponseWriter, r *http.Request, seq int64) 
 			Port: s.cfg.Port, Known: s.cfg.Masker.KnownSecrets(), Masked: stats.Changed}
 		// Only the masked body goes in. On an error the masked body goes out
 		// without the note.
-		if withNote, added, err := addStatus(masked, facts); err != nil {
+		if withNote, added, err := addStatus(masked, s.notes.source(facts)); err != nil {
 			note += " status note failed"
 		} else if added {
 			masked = withNote
