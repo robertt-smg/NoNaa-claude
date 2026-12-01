@@ -37,11 +37,33 @@ func TestAddStatusStringContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := root.Get("messages").Elems[0].GetString("content")
-	if !strings.HasPrefix(got, "hello NoNaa, how old are you?\n\n[Note from NoNaa") ||
-		!strings.Contains(got, "request #57, version v9") || !strings.Contains(got, "age 1 h 8 min") {
-		t.Errorf("content = %q", got)
+	blocks := root.Get("messages").Elems[0].Get("content")
+	if blocks.Kind != jsontree.Array || len(blocks.Elems) != 2 ||
+		blocks.Elems[0].GetString("text") != "hello NoNaa, how old are you?" {
+		t.Fatalf("content = %s", out)
 	}
+	got := blocks.Elems[1].GetString("text")
+	if !strings.HasPrefix(got, "[Note from NoNaa") ||
+		!strings.Contains(got, "request #57, version v9") || !strings.Contains(got, "age 1 h 8 min") {
+		t.Errorf("note = %q", got)
+	}
+}
+
+// messageText joins the text of message i, for string and block content.
+func messageText(out []byte, i int) string {
+	root, err := jsontree.Parse(out)
+	if err != nil {
+		return "invalid JSON: " + err.Error()
+	}
+	content := root.Get("messages").Elems[i].Get("content")
+	if content.Kind == jsontree.String {
+		return content.Str
+	}
+	var parts []string
+	for _, b := range content.Elems {
+		parts = append(parts, b.GetString("text"))
+	}
+	return strings.Join(parts, "\n")
 }
 
 func TestAddStatusBlockContentKeepsUserBlock(t *testing.T) {
@@ -138,19 +160,14 @@ func TestNoteStaysTheSameWithinATurn(t *testing.T) {
 	f2.Seq = 58
 	out1, _, _ := addStatus([]byte(first), cache.source(f1))
 	out2, _, _ := addStatus([]byte(later), cache.source(f2))
-	note := func(b []byte) string {
-		root, _ := jsontree.Parse(b)
-		return root.Get("messages").Elems[0].GetString("content")
-	}
-	if note(out1) != note(out2) || !strings.Contains(note(out2), "request #57") {
-		t.Errorf("note changed within the turn:\n%s\n%s", note(out1), note(out2))
+	if messageText(out1, 0) != messageText(out2, 0) || !strings.Contains(messageText(out2, 0), "request #57") {
+		t.Errorf("note changed within the turn:\n%s\n%s", out1, out2)
 	}
 	// The same greeting as a new turn gets a new note.
 	next := `{` + tools + `,"messages":[{"role":"user","content":"hello nonaa"},{"role":"assistant","content":"hi"},` +
 		`{"role":"user","content":"hello nonaa"}]}`
 	out3, _, _ := addStatus([]byte(next), cache.source(f2))
-	root, _ := jsontree.Parse(out3)
-	if !strings.Contains(root.Get("messages").Elems[2].GetString("content"), "request #58") {
+	if !strings.Contains(messageText(out3, 2), "request #58") {
 		t.Errorf("new turn reused the old note: %s", out3)
 	}
 }

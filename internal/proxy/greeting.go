@@ -121,8 +121,12 @@ func addStatus(masked []byte, noteFor noteSource) ([]byte, bool, error) {
 		if !isGreeting(content.Str) {
 			return masked, false, nil
 		}
+		// Two text blocks, the same form that Claude Code sends when it
+		// marks this message for the cache. So the prompt cache holds when
+		// the next request sends the message as a string again.
 		edit = jsontree.Edit{Start: content.Start, End: content.End,
-			Text: jsontree.EncodeString(content.Str + "\n\n" + note(content.Str))}
+			Text: []byte(`[{"type":"text","text":` + string(jsontree.EncodeString(content.Str)) +
+				`},{"type":"text","text":` + string(jsontree.EncodeString(note(content.Str))) + `}]`)}
 	case jsontree.Array:
 		block := greetingBlock(content)
 		if block == nil {

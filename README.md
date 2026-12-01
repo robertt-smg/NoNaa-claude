@@ -99,8 +99,8 @@ leak. So at each session start, the NoNaa hook gives Claude a short note:
 If the session doesn't go through NoNaa, the hook tells Claude instead that
 this session isn't protected, and Claude tells you. This happens when
 `ANTHROPIC_BASE_URL` in the session is empty or points somewhere else, for
-example because of a project setting, or when Bedrock, Vertex, or Foundry is
-turned on.
+example because of a project setting, or when a cloud provider such as
+Bedrock, Vertex, or Foundry is turned on.
 
 You need to do nothing for this. If you installed NoNaa before v0.1.2, run
 the install again to get the note. The full text is in

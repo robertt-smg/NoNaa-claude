@@ -24,7 +24,10 @@ const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this P
 
 // otherProviders are the Claude Code variables that send a session to a
 // cloud provider instead of ANTHROPIC_BASE_URL.
-var otherProviders = []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"}
+var otherProviders = []string{
+	"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+	"CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE",
+}
 
 // hookNote picks the note for a session. A hook process inherits the
 // session's environment, including the settings "env", so getenv shows where

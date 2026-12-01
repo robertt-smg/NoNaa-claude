@@ -50,3 +50,15 @@ func TestHookNoteWarnsOnBypass(t *testing.T) {
 		}
 	}
 }
+
+func TestHookNoteKnowsAllProviders(t *testing.T) {
+	for _, name := range otherProviders {
+		vars := map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:20001", name: "1"}
+		if hookNote(env(vars), 20001) != bypassNote {
+			t.Errorf("%s=1 gave no warning", name)
+		}
+	}
+	if len(otherProviders) != 6 {
+		t.Errorf("providers = %v", otherProviders)
+	}
+}
