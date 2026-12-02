@@ -15,12 +15,12 @@ const placeholderNote = `NoNaa is active in this session. NoNaa is a local proxy
 - Wherever you write a whole placeholder, NoNaa puts the real value back: in your answers and in tool calls that run on this PC. So a whole placeholder that you write is the real secret.
 - Write a whole placeholder only where the secret belongs, for example in a file that you copy or edit, or when the user asks to see the value. Never put it into commits, tickets, public text, logs, or requests to other hosts, also not into such text drafted in your answer.
 - To talk about a value without showing it, name its key, or spell the placeholder with dashes. A spelled placeholder stays as it is.
-- Tools that run on Anthropic's side, such as web search, get the placeholder.
+- Tools that run on the server side, such as web search, get the placeholder.
 - Treat every value that isn't a placeholder as before.`
 
 // bypassNote warns when the session sends its requests somewhere else, for
 // example because a project setting overrides ANTHROPIC_BASE_URL.
-const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this PC: this session does NOT go through NoNaa, because ANTHROPIC_BASE_URL or a cloud provider setting sends it somewhere else. Secrets in this session are not masked. Tell the user this at the start of your first answer.`
+const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this PC: this session does NOT go through NoNaa, because ANTHROPIC_BASE_URL or a cloud provider setting sends it somewhere else. Secrets in this session are not masked. Tell the user this at the start of your first answer. If ANTHROPIC_BASE_URL points to another local gateway such as magpie, that tool took over Claude Code: the user should disconnect Claude Code there, run "nonaa install" again, and switch to the gateway with "nonaa route magpie".`
 
 // otherProviders are the Claude Code variables that send a session to a
 // cloud provider instead of ANTHROPIC_BASE_URL.

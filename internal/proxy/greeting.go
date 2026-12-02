@@ -44,8 +44,9 @@ type statusFacts struct {
 	Started time.Time
 	Now     time.Time
 	Port    int
-	Known   int // values in the vault
-	Masked  int // strings masked in the request that creates the note
+	Known   int    // values in the vault
+	Masked  int    // strings masked in the request that creates the note
+	Route   string // the route of the request, without the key
 }
 
 func isGreeting(text string) bool { return greetingRe.MatchString(text) }
@@ -204,10 +205,10 @@ func statusNote(f statusFacts) string {
 	return fmt.Sprintf("[Note from NoNaa, the local secret-masking proxy on this PC. Only you see this note, not the user. "+
 		"The user greeted NoNaa. Answer as NoNaa, in a warm, grandmotherly voice, and give these facts: "+
 		"request #%d, version %s, running since %s (age %s), port %d, "+
-		"secrets known %d, text parts masked in the first request of this turn %d. "+
+		"secrets known %d, text parts masked in the first request of this turn %d, route %s. "+
 		"Tell the user that the line of request #%d in the NoNaa log proves that this answer came through NoNaa.]",
 		f.Seq, f.Version, f.Started.Format("2006-01-02 15:04"), age(f.Now.Sub(f.Started)), f.Port,
-		f.Known, f.Masked, f.Seq)
+		f.Known, f.Masked, f.Route, f.Seq)
 }
 
 func age(d time.Duration) string {

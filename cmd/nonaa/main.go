@@ -25,6 +25,7 @@ import (
 	"github.com/robertt-smg/NoNaa-claude/internal/install"
 	"github.com/robertt-smg/NoNaa-claude/internal/mask"
 	"github.com/robertt-smg/NoNaa-claude/internal/proxy"
+	"github.com/robertt-smg/NoNaa-claude/internal/route"
 	"github.com/robertt-smg/NoNaa-claude/internal/vault"
 )
 
@@ -40,6 +41,7 @@ Usage:
   nonaa uninstall    Remove NoNaa from Claude Code (turns protection off)
   nonaa status       Show whether NoNaa is set up and running
   nonaa check FILE   Show which secret keys in FILE would NOT be masked
+  nonaa route        Show or change the route: anthropic, or magpie [--model M]
   nonaa serve        Run the proxy in the foreground
   nonaa ensure       Start the proxy if it is not running (used by the hook)
   nonaa version      Show the version
@@ -65,6 +67,8 @@ func main() {
 		err = runStatus()
 	case "check":
 		err = runCheck(args)
+	case "route":
+		err = runRoute(args)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -119,6 +123,7 @@ func runServe(args []string) error {
 		return err
 	}
 	upstream, _ := url.Parse(upstreamURL)
+	routes := route.NewWatcher(routeFile(paths), *port, logger.Printf)
 	srv := proxy.New(proxy.Config{
 		Upstream: upstream,
 		Masker:   mask.New(det, vault.New(key)),
@@ -128,13 +133,14 @@ func runServe(args []string) error {
 		Port:     *port,
 		Version:  version,
 		DumpDir:  *dumpDir,
+		Route:    routes.Current,
 	})
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("cannot listen on %s: %w", addr, err)
 	}
-	logger.Printf("NoNaa %s listening on %s, forwarding to %s", version, addr, upstreamURL)
+	logger.Printf("NoNaa %s listening on %s; messages follow the route, other requests go to %s", version, addr, upstreamURL)
 	return http.Serve(ln, srv)
 }
 
@@ -148,7 +154,13 @@ func runEnsure(args []string) error {
 		return err
 	}
 	if *hook {
-		_, err := os.Stdout.Write(sessionStartOutput(hookNote(os.Getenv, *port)))
+		note := hookNote(os.Getenv, *port)
+		if note == placeholderNote {
+			if exe, err := os.Executable(); err == nil {
+				note += routingNote(exe)
+			}
+		}
+		_, err := os.Stdout.Write(sessionStartOutput(note))
 		return err
 	}
 	return nil
@@ -253,9 +265,15 @@ func runStatus() error {
 	port := currentPort(paths)
 	fmt.Println("Version:   ", version)
 	fmt.Println("Installed: ", install.IsInstalled(settings))
+	if u := install.SettingsBaseURL(settings); u != "" && !install.IsInstalled(settings) {
+		fmt.Println("WARNING:    Claude Code settings send requests to", u, "and not to NoNaa.")
+		fmt.Println("            Another tool, such as magpie, changed it. Disconnect Claude Code there,")
+		fmt.Println("            run \"nonaa install\" again, and use \"nonaa route magpie\" for magpie.")
+	}
 	switch h, result := probe(port); result {
 	case ours:
 		fmt.Printf("Running:    yes, version %s, pid %d, port %d\n", h.Version, h.PID, port)
+		fmt.Println("Route:     ", h.Route)
 	case foreign:
 		fmt.Printf("Running:    WARNING: port %d is used by a program that is not your NoNaa\n", port)
 	default:

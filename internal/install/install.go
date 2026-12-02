@@ -202,7 +202,7 @@ func AddToSettings(data []byte, baseURL, exe string, args []string) ([]byte, err
 		return nil, errors.New(`"hooks.SessionStart" in settings.json must be a JSON array`)
 	}
 	if current := env.GetString(baseURLKey); current != "" && current != baseURL && !isOurURL(current) {
-		return nil, fmt.Errorf("%s is already set to %q; NoNaa cannot work behind another gateway yet", baseURLKey, current)
+		return nil, fmt.Errorf("%s is already set to %q; NoNaa cannot replace another gateway; disconnect Claude Code in that tool first. For a magpie gateway, use \"nonaa route magpie\" after the install", baseURLKey, current)
 	}
 	env.Set(baseURLKey, jsontree.NewString(baseURL))
 
@@ -257,6 +257,18 @@ func RemoveFromSettings(data []byte, exe string) ([]byte, error) {
 		return data, nil // nothing of NoNaa found: keep the file as it is
 	}
 	return encodeSettings(root), nil
+}
+
+// SettingsBaseURL returns ANTHROPIC_BASE_URL from the settings "env", or "".
+func SettingsBaseURL(data []byte) string {
+	root, err := parseSettings(data)
+	if err != nil {
+		return ""
+	}
+	if env := root.Get("env"); env != nil && env.Kind == jsontree.Object {
+		return env.GetString(baseURLKey)
+	}
+	return ""
 }
 
 // IsInstalled reports whether the settings point Claude Code to NoNaa.

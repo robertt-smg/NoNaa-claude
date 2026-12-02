@@ -6,8 +6,14 @@
 //     masked; a body that cannot be parsed is not sent (fail closed).
 //   - Any other request with a body is rejected, so a new API path shows up
 //     as an error instead of leaking unmasked content.
-//   - Headers, including Authorization, pass through unchanged and are never
-//     logged. Logs hold paths, counts and rule IDs, never values.
+//   - On the anthropic route, headers, including Authorization, pass through
+//     unchanged. Headers are never logged. Logs hold paths, counts and rule
+//     IDs, never values.
+//   - On the magpie route, only the masked paths go to magpie, and only the
+//     headers in magpieHeaders. The Claude login and API key never go there;
+//     the route key replaces them. All other requests go to Anthropic.
+//   - A redirect from upstream becomes an error. A client follows a 307 or
+//     308 with its original, unmasked body.
 package proxy
 
 import (
@@ -17,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -33,8 +40,16 @@ import (
 
 	"github.com/robertt-smg/NoNaa-claude/internal/jsontree"
 	"github.com/robertt-smg/NoNaa-claude/internal/mask"
+	"github.com/robertt-smg/NoNaa-claude/internal/route"
 	"github.com/robertt-smg/NoNaa-claude/internal/stream"
 )
+
+// magpieHeaders are the request headers that go to magpie. Everything else,
+// such as Authorization, X-Api-Key, Cookie and custom headers, stays here.
+var magpieHeaders = []string{"Content-Type", "Accept", "Anthropic-Version", "Anthropic-Beta", "User-Agent"}
+
+// errRedirect stops a redirect from upstream.
+var errRedirect = errors.New("upstream answered with a redirect")
 
 // HealthPath answers with Health as JSON.
 const HealthPath = "/nonaa/health"
@@ -57,6 +72,7 @@ type Health struct {
 	Owner   string `json:"owner"`
 	PID     int    `json:"pid"`
 	Proof   string `json:"proof,omitempty"`
+	Route   string `json:"route,omitempty"` // the active route, without the key
 }
 
 // HealthProof is the expected Proof for nonce. It covers the port and the
@@ -78,6 +94,9 @@ type Config struct {
 	Port     int    // the port NoNaa listens on, part of the health proof
 	Version  string
 	DumpDir  string // test only: write masked request bodies here
+	// Route returns the route for the masked paths; nil means always the
+	// anthropic route (Upstream).
+	Route func() route.Route
 }
 
 // Server is the NoNaa HTTP handler.
@@ -91,6 +110,25 @@ type Server struct {
 
 type seqKey struct{}
 
+// routeKey holds the route of a request, so that all steps of one request
+// use the same route, also if the route file changes during it.
+type routeKey struct{}
+
+// currentRoute returns the route for the next masked request.
+func (s *Server) currentRoute() route.Route {
+	if s.cfg.Route == nil {
+		return route.Route{Name: route.Anthropic}
+	}
+	return s.cfg.Route()
+}
+
+func routeOf(ctx context.Context) route.Route {
+	if rt, ok := ctx.Value(routeKey{}).(route.Route); ok {
+		return rt
+	}
+	return route.Route{Name: route.Anthropic}
+}
+
 // statusClientClosed is the log status for requests that the client canceled
 // (nginx uses the same code).
 const statusClientClosed = 499
@@ -100,6 +138,21 @@ func New(cfg Config) *Server {
 	s := &Server{cfg: cfg, started: time.Now()}
 	s.rp = &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
+			if rt := routeOf(r.In.Context()); rt.IsMagpie() {
+				r.SetURL(rt.Upstream)
+				h := http.Header{}
+				for _, name := range magpieHeaders {
+					if v := r.Out.Header.Values(name); len(v) > 0 {
+						h[name] = v
+					}
+				}
+				h.Set("X-Api-Key", rt.Key)
+				r.Out.Header = h
+				// Trailers are headers too; the masked body has a fixed length.
+				r.Out.Trailer = nil
+				r.Out.TransferEncoding = nil
+				return
+			}
 			r.SetURL(cfg.Upstream)
 			// Without Accept-Encoding, Go's transport asks for gzip itself
 			// and decodes it, so NoNaa can read the response.
@@ -115,7 +168,16 @@ func New(cfg Config) *Server {
 				return
 			}
 			s.cfg.Log.Printf("#%d upstream error: %v", seqOf(r.Context()), err)
-			writeError(w, http.StatusBadGateway, "api_error", "NoNaa could not reach the Anthropic API: "+err.Error())
+			switch rt := routeOf(r.Context()); {
+			case errors.Is(err, errRedirect):
+				writeError(w, http.StatusBadGateway, "api_error",
+					"NoNaa stopped a redirect from "+rt.Describe()+", because the client would send the unmasked request to the new address")
+			case rt.IsMagpie():
+				writeError(w, http.StatusBadGateway, "api_error", "NoNaa could not reach "+rt.Describe()+
+					": "+err.Error()+". Start magpie, or switch back with \"nonaa route anthropic\".")
+			default:
+				writeError(w, http.StatusBadGateway, "api_error", "NoNaa could not reach the Anthropic API: "+err.Error())
+			}
 		},
 	}
 	return s
@@ -145,9 +207,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		note = "rejected: no credential"
 		writeError(rec, http.StatusUnauthorized, "authentication_error", "NoNaa forwards only requests with an API key or a login token")
 	case maskedPaths[r.URL.Path] && r.Method == http.MethodPost:
+		rt := s.currentRoute()
+		r = r.WithContext(context.WithValue(r.Context(), routeKey{}, rt))
 		var ok bool
 		if note, ok = s.maskRequest(rec, r, seq); !ok {
 			break
+		}
+		if rt.IsMagpie() {
+			note += " route=" + route.Magpie
 		}
 		s.rp.ServeHTTP(rec, r)
 	case hasBody(r):
@@ -179,9 +246,10 @@ func (s *Server) maskRequest(w http.ResponseWriter, r *http.Request, seq int64) 
 		return "rejected: body is not valid JSON", false
 	}
 	note := describe(stats)
+	rt := routeOf(r.Context())
 	if r.URL.Path == "/v1/messages" {
 		facts := statusFacts{Seq: seq, Version: s.cfg.Version, Started: s.started, Now: time.Now(),
-			Port: s.cfg.Port, Known: s.cfg.Masker.KnownSecrets(), Masked: stats.Changed}
+			Port: s.cfg.Port, Known: s.cfg.Masker.KnownSecrets(), Masked: stats.Changed, Route: rt.Describe()}
 		// Only the masked body goes in. On an error the masked body goes out
 		// without the note.
 		if withNote, added, err := addStatus(masked, s.notes.source(facts)); err != nil {
@@ -190,6 +258,15 @@ func (s *Server) maskRequest(w http.ResponseWriter, r *http.Request, seq int64) 
 			masked = withNote
 			note += " status note added"
 		}
+	}
+	if rt.IsMagpie() && rt.Model != "" {
+		withModel, err := setModel(masked, rt.Model)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request_error",
+				"NoNaa could not set the magpie model in this request, so it was not sent")
+			return "rejected: no model field for the magpie route", false
+		}
+		masked = withModel
 	}
 	if s.cfg.DumpDir != "" {
 		s.dump(seq, masked)
@@ -200,7 +277,27 @@ func (s *Server) maskRequest(w http.ResponseWriter, r *http.Request, seq int64) 
 	return note, true
 }
 
+// setModel replaces the top-level "model" string of a request body. Only
+// that value changes, so the masked rest stays byte for byte.
+func setModel(body []byte, model string) ([]byte, error) {
+	root, err := jsontree.Parse(body)
+	if err != nil {
+		return nil, err
+	}
+	if root.Kind != jsontree.Object {
+		return nil, errors.New("request is not a JSON object")
+	}
+	m := root.Get("model")
+	if m == nil || m.Kind != jsontree.String {
+		return nil, errors.New("request has no model string")
+	}
+	return jsontree.Splice(body, []jsontree.Edit{{Start: m.Start, End: m.End, Text: jsontree.EncodeString(model)}})
+}
+
 func (s *Server) modifyResponse(resp *http.Response) error {
+	if resp.StatusCode >= 300 && resp.StatusCode <= 399 && resp.StatusCode != http.StatusNotModified {
+		return errRedirect
+	}
 	if resp.Request == nil || resp.Request.URL.Path != "/v1/messages" ||
 		resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil
@@ -236,7 +333,8 @@ func (s *Server) modifyResponse(resp *http.Response) error {
 }
 
 func (s *Server) health(w http.ResponseWriter, nonce string) {
-	h := Health{Name: "nonaa", Version: s.cfg.Version, Owner: s.cfg.Owner, PID: os.Getpid()}
+	h := Health{Name: "nonaa", Version: s.cfg.Version, Owner: s.cfg.Owner, PID: os.Getpid(),
+		Route: s.currentRoute().Describe()}
 	if nonce != "" && len(nonce) <= 128 {
 		h.Proof = HealthProof(s.cfg.AuthKey, nonce, s.cfg.Port, h.PID)
 	}

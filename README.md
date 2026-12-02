@@ -162,6 +162,74 @@ deletes the backup `settings.json.nonaa-backup`.
 Restart Claude Code afterwards. You can then delete the folders
 `%LOCALAPPDATA%\Programs\NoNaa` and `%LOCALAPPDATA%\NoNaa`.
 
+## Switch the route to magpie
+
+By default, NoNaa sends the masked requests to the Anthropic API. If you
+run [magpie](https://github.com/yetone/magpie) on your PC, NoNaa can send
+them to magpie instead, for example when your Claude plan is close to its
+limit. Masking stays the same on both routes.
+
+```text
+Claude Code  ──►  NoNaa (masks)  ──►  api.anthropic.com        route "anthropic"
+                                 └─►  magpie on 127.0.0.1      route "magpie"
+```
+
+To switch, tell Claude "NoNaa change routing to magpie" or "NoNaa change
+routing to anthropic", or run the command yourself:
+
+```powershell
+$nonaa = "$env:LOCALAPPDATA\Programs\NoNaa\nonaa.exe"
+& $nonaa route magpie --model anthropic/claude-opus-5-5
+& $nonaa route anthropic
+& $nonaa route
+```
+
+- `--model` is a model or routing group in magpie, as `provider/model` or
+  `group/name`. NoNaa writes it into each request. Without `--model`, magpie
+  gets the model that Claude Code asks for.
+- `--url` (default `http://127.0.0.1:3425`) and `--key` (default `magpie`)
+  set magpie's gateway address and key. The address must be `127.0.0.1` or
+  `[::1]` with a port.
+- NoNaa keeps the magpie settings when you switch back, so
+  `nonaa route magpie` alone uses the last model again.
+- The running NoNaa uses the new route within a second. `nonaa route` and
+  `nonaa status` show it, and the NoNaa log names each change.
+
+What changes on the magpie route:
+
+- Only the message requests go to magpie. Other requests of Claude Code
+  still go to the Anthropic API.
+- Your Claude login, API keys, cookies, and custom headers don't go to
+  magpie. NoNaa sends magpie's gateway key instead. The request body,
+  including `metadata.user_id`, goes to magpie and on to the provider that
+  magpie picks.
+- Your Claude subscription isn't used, unless magpie sends the request back
+  to it.
+
+Set up magpie like this:
+
+1. Don't connect Claude Code on magpie's **Agents** page. That changes
+   `ANTHROPIC_BASE_URL` in your Claude Code settings to magpie, and Claude
+   Code then bypasses NoNaa. `nonaa status` warns about it. If it happened,
+   disconnect Claude Code in magpie and run `nonaa install` again.
+2. Don't set `ANTHROPIC_API_KEY=magpie` in your environment.
+3. Leave magpie's own privacy masking off, or add `NONAA_` to its "Never
+   mask" list, so that it leaves NoNaa's placeholders alone.
+4. Turn off magpie's daily usage report with `DO_NOT_TRACK=1` or in
+   **Settings → Privacy**.
+
+After a switch back to `anthropic`, start a new Claude Code session. The
+Anthropic API can reject thinking blocks that another model wrote.
+
+A prompt injection could make Claude switch the route, or change magpie's
+providers with the `magpie` command. Add an `ask` rule for both commands to
+the `permissions` in your `~/.claude/settings.json`, so that Claude asks you
+first:
+
+```json
+"ask": ["Bash(nonaa route:*)", "Bash(*nonaa.exe route:*)", "Bash(magpie:*)", "Bash(*magpie.exe:*)"]
+```
+
 ## What NoNaa finds
 
 - **About 200 known token formats** from the [gitleaks](https://github.com/gitleaks/gitleaks)
@@ -282,8 +350,10 @@ The output lists only key names, never values.
   yet.
 - With a custom `ANTHROPIC_BASE_URL`, Claude Code turns off a few features,
   for example Remote Control and MCP tool search.
-- If you already use another gateway in `ANTHROPIC_BASE_URL`, the installer
-  stops. NoNaa can't chain to another gateway yet.
+- If another gateway is already set in `ANTHROPIC_BASE_URL`, the installer
+  stops. NoNaa can send requests on to a magpie gateway on your PC; see
+  [Switch the route to magpie](#switch-the-route-to-magpie). Other gateways
+  aren't supported.
 
 ## Verify a release
 
