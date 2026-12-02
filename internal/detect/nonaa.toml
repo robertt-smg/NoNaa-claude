@@ -140,6 +140,17 @@ regex = '''[?&;]sig=([A-Za-z0-9%+/=_-]{40,})'''
 secretGroup = 1
 keywords = ["sig="]
 
+[[rules]]
+id = "nonaa-jwt-base64-escaped"
+description = "Base64-encoded JSON Web Token after an escaped line break in a JSON string"
+# The gitleaks rule jwt-base64 needs a word boundary before the token. After
+# the "n" of an escaped line break there is none. The secret can continue
+# over line breaks that are escaped one or more times.
+regex = '''\\[nrt](ZXlK(?:[A-Za-z0-9+/_-]|\\+[rn]){40,}={0,2})'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["zxlk"]
+
 [[allowlists]]
 description = "NoNaa placeholders must never be detected again"
 regexes = ['''^NONAA_[A-Z2-7]{10}$''']

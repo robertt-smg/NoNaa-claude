@@ -51,6 +51,8 @@ func TestBase64JWTIsFoundWhole(t *testing.T) {
 	}
 	wrapped76, lines76 := wrap(plain, 76, "\n")
 	wrapped64, lines64 := wrap(padded, 64, "\r\n")
+	wrapped60, lines60 := wrap(plain, 60, "\n")
+	rest76, restLines76 := wrap(plain[68:], 76, "\n")
 	full2, lines2 := wrap(plain[:2*76], 76, "\n")
 	for name, c := range map[string]struct {
 		text    string
@@ -64,6 +66,17 @@ func TestBase64JWTIsFoundWhole(t *testing.T) {
 		"after a name":       {"JWT_B64=" + plain + "\nhello_world", []string{plain}, "hello_world"},
 		"wrapped at 76":      {wrapped76 + "\n", lines76, ""},
 		"wrapped at 64":      {"-----\r\n" + wrapped64 + "\r\n-----", lines64, ""},
+		// A token after an escaped line break in a JSON string.
+		"after escaped break": {`{"m":"line1\n` + plain + `"}`, []string{plain}, ""},
+		"after escaped CRLF":  {`"a\r\n` + plain + `\r\nnext_word"`, []string{plain}, ""},
+		"escaped, two lines":  {`"x\n` + plain[:60] + `\n` + plain[60:110] + `"`, []string{plain[:60] + `\n` + plain[60:110], plain[:60], plain[60:110]}, ""},
+		"escaped twice":       {`"x\\n` + plain[:76] + `\\n` + plain[76:120] + `"`, []string{plain[:76] + `\\n` + plain[76:120], plain[:76], plain[76:120]}, ""},
+		"escaped, wide":       {`"x\n` + plain[:130] + `\n` + plain[130:260] + `"`, []string{plain[:130], plain[130:260]}, ""},
+		"wrapped in JSON":     {`"-----BEGIN X-----\n` + strings.Join(lines76, `\n`) + `\n-----END X-----"`, lines76, ""},
+		// Other wrap layouts.
+		"after a name, wrapped": {"JWT_B64=" + plain[:68] + "\n" + rest76, append([]string{plain[:68]}, restLines76...), ""},
+		"wrapped at 60":         {wrapped60, lines60, ""},
+		"two tokens":            {plain + "\n" + padded + "\n", []string{plain, padded}, ""},
 		// A carriage return alone, as in progress output.
 		"lone CR": {"data " + plain + "\rprogress_bar 50%", []string{plain}, "progress_bar"},
 		// The last line of the token is full, and text follows.
@@ -97,26 +110,57 @@ func lengths(values []string) []int {
 }
 
 func TestMatchLines(t *testing.T) {
-	full, tail := strings.Repeat("a", 76), "bB1"+strings.Repeat("b", 17)
+	full, tail := strings.Repeat("aB", 38), "bB1"+strings.Repeat("b", 17)
+	head, w60 := strings.Repeat("cD", 34), strings.Repeat("eF", 30)
+	second := tokenStart + strings.Repeat("gH", 30)
+	mixed := strings.Repeat("aB1c", 19)
 	for name, c := range map[string]struct {
 		match string
 		want  []string
 	}{
 		"one line":                 {full + "x", []string{full + "x"}},
 		"wrapped":                  {full + "\n" + full + "\n" + tail, []string{full, full, tail}},
-		"wrapped, \rLF":            {full + "\r\n" + tail, []string{full, tail}},
+		"wrapped, CRLF":            {full + "\r\n" + tail, []string{full, tail}},
 		"wrapped, padded":          {full + "\nbbbb==", []string{full, "bbbb=="}},
 		"text after the last line": {full + "\n" + tail + "\nnext", []string{full, tail}},
 		"longer next line":         {full + "\n" + full + "x1B", []string{full}},
 		"no wrap width":            {tail + "\nnext", []string{tail}},
 		"word after a full line":   {full + "\npassword_hash", []string{full}},
 		"upper case after a full":  {full + "\n-----END", []string{full}},
-		"empty line":               {full + "\n\n" + tail, []string{full}},
-		"second short line":        {full + "\n" + tail + "\n" + tail, []string{full, tail}},
-		"mixed case word":          {full + "\nContent-Type", []string{full}},
-		"lower case and digits":    {full + "\nsha256sum", []string{full}},
-		"lone \r":                  {full + "x" + "\r" + tail, []string{full + "x"}},
-		"\r, \r, LF":               {full + "\r\r\n" + tail, []string{full}},
+		// Another wrap width, taken from the second line.
+		"short first line":       {head + "\n" + full + "\n" + full + "\n" + tail, []string{head, full, full, tail}},
+		"wrapped at 60":          {w60 + "\n" + w60 + "\n" + w60 + "\n" + tail, []string{w60, w60, w60, tail}},
+		"two lines, other width": {w60 + "\n" + tail, []string{w60}},
+		"first line too long":    {full + "x\n" + w60 + "\n" + w60, []string{full + "x"}},
+		"width too small":        {w60[:30] + "\n" + w60[:30] + "\n" + w60[:30], []string{w60[:30]}},
+		"width too large":        {w60 + w60 + "x\n" + w60 + w60 + "xx\n" + w60 + w60 + "xx", []string{w60 + w60 + "x"}},
+		// A full line must look like base64.
+		"line of dashes":    {full + "\n" + strings.Repeat("-", 76), []string{full}},
+		"line of hex":       {full + "\n" + strings.Repeat("0a1f", 19), []string{full}},
+		"upper-case line":   {full + "\n" + strings.Repeat("A1B2", 19), []string{full}},
+		"two lines, longer": {w60[:50] + "\n" + w60, []string{w60[:50]}},
+		"lower-case line":   {full + "\n" + strings.Repeat("ab", 38), []string{full}},
+		"mixed-case line":   {full + "\n" + strings.Repeat("aB", 38) + "\n" + tail, []string{full, full, tail}},
+		// A second token on a later line.
+		"second token":         {head + "\n" + second, []string{head, second}},
+		"word, then a token":   {head + "\nnext\n" + second + "\nword", []string{head, second}},
+		"short token-like":     {head + "\n" + tokenStart + "abc", []string{head}},
+		"second token wrapped": {head + "\nnext\n" + full + "\n" + tail, []string{head}},
+		// Escaped line breaks, as in a JSON string: the line stays one
+		// value, and its base64 parts are values too.
+		"escaped breaks":        {mixed + `\n` + tail + `\n` + "next", []string{mixed + `\n` + tail + `\n` + "next", mixed, tail}},
+		"escaped twice":         {mixed + `\\r\\n` + tail, []string{mixed + `\\r\\n` + tail, mixed, tail}},
+		"escaped, other text":   {mixed + `\n` + "next_word_2B", []string{mixed + `\n` + "next_word_2B", mixed}},
+		"escaped, short part":   {mixed + `\n` + "aB1=", []string{mixed + `\n` + "aB1=", mixed}},
+		"backslash, no break":   {mixed + `\t` + tail, []string{mixed + `\t` + tail}},
+		"escaped, name with =":  {mixed + `\n` + "DATABASE_CONNECTION_URL=", []string{mixed + `\n` + "DATABASE_CONNECTION_URL=", mixed}},
+		"escaped, long word":    {mixed + `\n` + "next_word_of_more_than_20", []string{mixed + `\n` + "next_word_of_more_than_20", mixed}},
+		"empty line":            {full + "\n\n" + tail, []string{full}},
+		"second short line":     {full + "\n" + tail + "\n" + tail, []string{full, tail}},
+		"mixed case word":       {full + "\nContent-Type", []string{full}},
+		"lower case and digits": {full + "\nsha256sum", []string{full}},
+		"lone CR":               {full + "x" + "\r" + tail, []string{full + "x"}},
+		"CR, CR, LF":            {full + "\r\r\n" + tail, []string{full}},
 	} {
 		if got := matchLines(c.match); !slices.Equal(got, c.want) {
 			t.Errorf("%s: line lengths %v, want %v", name, lengths(got), lengths(c.want))

@@ -95,32 +95,111 @@ func findWholeMatchRules(cfg config.Config) map[string]bool {
 	return out
 }
 
+// escapedJWTRuleID is the NoNaa rule for a base64 JWT after an escaped line
+// break in a JSON string. Its secret can hold escaped line breaks.
+const escapedJWTRuleID = "nonaa-jwt-base64-escaped"
+
 // wrapWidths are the line lengths of wrapped base64: PEM and MIME.
 var wrapWidths = map[int]bool{64: true, 76: true}
 
-// matchLines returns the secret parts of a match that can span lines, one
-// part for each line. The first line is always a part. The regex of
-// jwt-base64 also takes text from the next lines, and that text is part of
-// the token only if the token is wrapped. So a next line counts only while
-// all lines before it have the same wrap width. A shorter last line must
-// also look like base64, because a word such as "password_hash" on the line
-// after a full line is ordinary text. Each part is a substring of match.
-func matchLines(match string) []string {
-	lines := lineBreakRe.Split(match, -1)
-	width := len(lines[0])
-	out := []string{lines[0]}
-	for i := 1; i < len(lines) && wrapWidths[width] && len(lines[i-1]) == width; i++ {
-		if len(lines[i]) != width && !isBase64Tail(lines[i], width) {
-			break
-		}
-		out = append(out, lines[i])
-	}
-	return out
-}
+// Other wrap widths are accepted in this range.
+const minWrapWidth, maxWrapWidth = 40, 120
+
+// tokenStart is the base64 form of "eyJ", the start of each JWT part.
+const tokenStart = "ZXlK"
 
 // lineBreakRe matches one line break. A carriage return alone counts too,
 // as in progress output.
 var lineBreakRe = regexp.MustCompile(`\r\n|\r|\n`)
+
+// escapedBreakRe matches a line break that is escaped one or more times, as
+// in a JSON string inside a JSON string.
+var escapedBreakRe = regexp.MustCompile(`(?:\\+[rn])+`)
+
+// minPartLen is the minimum length of a token part between escaped line
+// breaks that becomes a value of its own.
+const minPartLen = 20
+
+// matchLines returns the secret parts of a match that can span lines, one
+// part for each line, plus the parts of a line with escaped line breaks.
+// The regex of jwt-base64 also takes text from the next
+// lines, and that text is part of the token only if the token is wrapped.
+// Each part is a substring of match.
+func matchLines(match string) []string {
+	lines := lineBreakRe.Split(match, -1)
+	var out []string
+	for len(lines) > 0 {
+		n := tokenLineCount(lines)
+		for _, line := range lines[:n] {
+			out = append(out, line)
+			out = append(out, escapedParts(line)...)
+		}
+		// A later line that starts like a token is a second token, as in
+		// a list with one token on each line.
+		lines = lines[n:]
+		for len(lines) > 0 && !(strings.HasPrefix(lines[0], tokenStart) && len(lines[0]) >= minWrapWidth) {
+			lines = lines[1:]
+		}
+	}
+	return out
+}
+
+// escapedParts returns the parts of line between escaped line breaks that
+// have an upper-case letter, a lower-case letter and a digit. A name such
+// as DATABASE_URL= after the break is no part. The line itself stays a value and masks the token at
+// this place. The parts mask the token where it stands without the escapes.
+func escapedParts(line string) []string {
+	if !strings.Contains(line, `\`) {
+		return nil
+	}
+	var out []string
+	for _, part := range escapedBreakRe.Split(line, -1) {
+		if part != line && len(part) >= minPartLen && hasUpperAndLower(part) && strings.ContainsAny(part, "0123456789") {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// tokenLineCount returns how many of lines belong to the token that starts
+// in lines[0]. The first line always counts. A next line counts only while
+// the lines before it have the wrap width, and it looks like base64: a
+// word such as "password_hash" or a line of "-" after a full line is
+// ordinary text.
+func tokenLineCount(lines []string) int {
+	width := wrapWidth(lines)
+	if width == 0 {
+		return 1
+	}
+	n := 1
+	for ; n < len(lines); n++ {
+		if n > 1 && len(lines[n-1]) != width {
+			break
+		}
+		if line := lines[n]; len(line) == width && !hasUpperAndLower(line) || len(line) != width && !isBase64Tail(line, width) {
+			break
+		}
+	}
+	return n
+}
+
+// wrapWidth returns the line length of the wrapped token in lines, or 0 if
+// the token isn't wrapped. A first line of 64 or 76 characters gives the
+// width. Otherwise the second line gives it, if a third line follows: the
+// first line can be shorter, as after "KEY=".
+func wrapWidth(lines []string) int {
+	first := len(lines[0])
+	if wrapWidths[first] {
+		return first
+	}
+	if len(lines) < 3 {
+		return 0
+	}
+	if w := len(lines[1]); w >= minWrapWidth && w <= maxWrapWidth && first <= w {
+		return w
+	}
+	return 0
+}
 
 // isBase64Tail reports whether line can be the short last line of wrapped
 // base64: it ends with padding, or it has an upper-case letter, a
@@ -133,9 +212,14 @@ func isBase64Tail(line string, width int) bool {
 	if strings.HasSuffix(line, "=") {
 		return true
 	}
+	return hasUpperAndLower(line) && strings.ContainsAny(line, "0123456789")
+}
+
+// hasUpperAndLower reports whether line has an upper-case and a lower-case
+// letter. A full line of base64 has both; a line of "-" or of hex has not.
+func hasUpperAndLower(line string) bool {
 	return strings.ContainsAny(line, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") &&
-		strings.ContainsAny(line, "abcdefghijklmnopqrstuvwxyz") &&
-		strings.ContainsAny(line, "0123456789")
+		strings.ContainsAny(line, "abcdefghijklmnopqrstuvwxyz")
 }
 
 func hasNamedGroup(re *regexp.Regexp) bool {
@@ -237,12 +321,17 @@ func (d *Detector) Find(text string) []Finding {
 	glFindings := d.gl.DetectString(text)
 	d.mu.Unlock()
 	for _, f := range glFindings {
-		if !wholeMatchRules[f.RuleID] {
+		switch {
+		case wholeMatchRules[f.RuleID]:
+			for _, line := range matchLines(f.Match) {
+				add(f.RuleID, line)
+			}
+		case f.RuleID == escapedJWTRuleID:
+			for _, line := range matchLines(f.Secret) {
+				add(f.RuleID, line)
+			}
+		default:
 			add(f.RuleID, f.Secret)
-			continue
-		}
-		for _, line := range matchLines(f.Match) {
-			add(f.RuleID, line)
 		}
 	}
 	for _, v := range findKeyNameSecrets(text) { // already filtered
