@@ -65,7 +65,8 @@ func findCookieSecrets(text string) []string {
 var unescaper = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\n`, "\n", `\r`, "\r", `\t`, "\t")
 
 func findCookieSecretsIn(text string) []string {
-	var out []string
+	// The options are a separate pass, so a "-b" can't hide a header.
+	out := findCookieOptionSecrets(text)
 	readTo := 0
 	for _, m := range cookieRe.FindAllStringSubmatchIndex(text, -1) {
 		if m[0] < readTo {

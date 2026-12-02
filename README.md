@@ -183,8 +183,9 @@ Restart Claude Code afterwards. You can then delete the folders
 - **Cookies**: in `Cookie` and `Set-Cookie` headers, also in the tab-separated
   form and in JSON and HAR files, NoNaa masks each cookie value that looks
   random. Cookie names, attributes such as `Path=/`, analytics IDs such as
-  `_ga`, URLs, and timestamps stay readable. Cookies after `curl -b` or
-  `curl --cookie` are not found yet.
+  `_ga`, URLs, and timestamps stay readable. The same applies to the cookies
+  after the options `-b` and `--cookie`, as in `curl -b 'name=value'` and in
+  Chrome's "Copy as cURL".
 - **Secrets by name**: in `KEY=value`, `key: value`, `"key": "value"`, and
   PowerShell `$env:KEY = 'value'`, NoNaa masks the value when the name contains
   `PASSWORD`, `SECRET`, `TOKEN`, `KEY`, `PASS`, `PWD`, `JWT`, `PRIVATE`,
