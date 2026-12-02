@@ -63,6 +63,20 @@ var typeWords = set("STRING", "STR", "INT", "BOOL", "BOOLEAN", "NUMBER", "ANY", 
 	"NIL", "UNDEFINED", "TRUE", "FALSE", "OBJECT", "BYTES", "[]BYTE", "*STRING", "OPTIONAL",
 	"REQUIRED", "YES", "NO", "ON", "OFF")
 
+// maxValueLen is the longest value that FindAssignments reads. Longer text
+// without a blank or a closing quote is code or data, such as minified
+// JavaScript. Long secrets such as JWTs and private keys have their own
+// gitleaks rules. The limit keeps the cost of each match small.
+const maxValueLen = 4096
+
+// isTokenByte reports whether c can be part of an unquoted secret in text
+// without blanks, such as a long URL or minified code. Separators such as
+// "&", ",", ";" and brackets end the value there.
+func isTokenByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		strings.IndexByte("._~+/=:@!#$%*-", c) >= 0
+}
+
 var dottedPathRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)+$`)
 
 // FindAssignments returns all assignments in text, secret or not. The
@@ -72,7 +86,7 @@ var dottedPathRe = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-
 func FindAssignments(text string) []Assignment {
 	var out []Assignment
 	lineStart, scanned := 0, 0
-	nextSpace, checkedLine := -1, -1
+	nextSpace, tokenEnd, checkedLine := -1, -1, -1
 	for _, m := range assignRe.FindAllStringSubmatchIndex(text, -1) {
 		if i := strings.LastIndexByte(text[scanned:m[0]], '\n'); i >= 0 {
 			lineStart = scanned + i + 1
@@ -99,7 +113,19 @@ func FindAssignments(text string) []Assignment {
 					nextSpace = start + i
 				}
 			}
-			if value := trimUnquoted(text[start:nextSpace]); value != "" {
+			end := nextSpace
+			if end-start > maxValueLen {
+				// No blank nearby: the value ends at the first separator.
+				// tokenEnd is kept between matches, so each byte is read once.
+				if tokenEnd < start {
+					tokenEnd = start
+					for tokenEnd < nextSpace && isTokenByte(text[tokenEnd]) {
+						tokenEnd++
+					}
+				}
+				end = min(tokenEnd, start+maxValueLen)
+			}
+			if value := trimUnquoted(text[start:end]); value != "" {
 				out = append(out, Assignment{Name: text[m[2]:m[3]], Value: value})
 			}
 			continue
@@ -184,10 +210,10 @@ func nameTokens(name string) []string {
 }
 
 // readValue reads the quoted value at the start of s. s must start with a
-// quote. It stops at the end of the line.
+// quote. It stops at the end of the line and after maxValueLen bytes.
 func readValue(s string) (string, bool) {
 	q := s[0]
-	for i := 1; i < len(s); i++ {
+	for i := 1; i < len(s) && i <= maxValueLen+1; i++ {
 		switch s[i] {
 		case '\\':
 			i++

@@ -264,6 +264,13 @@ The output lists only key names, never values.
   such as a git-crypt key.
 - Secrets with no known format and no telling name next to them, for example
   a bare random password in a sentence, can pass.
+- The search by name reads values of up to 4096 characters. Of a longer
+  value without quotes, it masks the first 4096 characters. It doesn't read a
+  longer value in quotes. Another rule masks such a value only if it knows the
+  format, as for private keys.
+- In more than 4096 characters without a blank, such as minified code, a
+  value by name ends at the first character that isn't a letter, a digit, or
+  one of `._~+/=:@!#$%*-`. So a password with `&` or `,` is cut there.
 - Tool descriptions aren't masked, because they don't contain your data.
 - Citations in Claude's answers show placeholders instead of real values.
 - Inputs of server tools (for example web search) keep their placeholders, so
