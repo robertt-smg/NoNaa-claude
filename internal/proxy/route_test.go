@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/robertt-smg/NoNaa-claude/internal/mask"
 	"github.com/robertt-smg/NoNaa-claude/internal/route"
@@ -60,7 +61,7 @@ type routeSetup struct {
 	ph        string
 	mu        sync.Mutex
 	rt        route.Route
-	log       *bytes.Buffer
+	log       *syncBuffer
 }
 
 func (s *routeSetup) setRoute(rt route.Route) { s.mu.Lock(); s.rt = rt; s.mu.Unlock() }
@@ -69,9 +70,40 @@ func (s *routeSetup) magpieRoute(model string) route.Route {
 	return route.Route{Name: route.Magpie, Upstream: s.magpie.url(), Model: model, Key: "gateway-key"}
 }
 
+// syncBuffer is a log buffer that goroutines can share. NoNaa writes the
+// request log line after it has sent the answer, so tests wait for it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// waitFor waits up to 2 seconds until the log holds text.
+func (b *syncBuffer) waitFor(text string) bool {
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if strings.Contains(b.String(), text) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+	}
+}
+
 func newRouteSetup(t *testing.T, respond func(w http.ResponseWriter, r *http.Request, ph string)) *routeSetup {
 	t.Helper()
-	s := &routeSetup{rt: route.Route{Name: route.Anthropic}, log: &bytes.Buffer{}}
+	s := &routeSetup{rt: route.Route{Name: route.Anthropic}, log: &syncBuffer{}}
 	v := vault.New(bytes.Repeat([]byte{9}, 32))
 	s.ph = v.Add(canary)
 	handler := func(w http.ResponseWriter, r *http.Request) { respond(w, r, s.ph) }
@@ -151,7 +183,7 @@ func TestMagpieRoute(t *testing.T) {
 	if !strings.Contains(string(answer), canary) {
 		t.Errorf("answer not unmasked: %s", answer)
 	}
-	if !strings.Contains(s.log.String(), "route=magpie") {
+	if !s.log.waitFor("route=magpie") {
 		t.Errorf("log does not name the route:\n%s", s.log)
 	}
 	if strings.Contains(s.log.String(), "gateway-key") {
@@ -223,6 +255,7 @@ func TestAnthropicRouteUnchanged(t *testing.T) {
 	if got[0].body != strings.Replace(plainRequest, canary, s.ph, 1) {
 		t.Errorf("anthropic route changed the body: %s", got[0].body)
 	}
+	s.log.waitFor("POST /v1/messages")
 	if strings.Contains(s.log.String(), "route=") {
 		t.Errorf("anthropic route changed the log line:\n%s", s.log)
 	}

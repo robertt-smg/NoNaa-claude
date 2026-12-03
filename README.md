@@ -262,6 +262,13 @@ first:
   `TOKEN_URL`, and references such as `{{ vault_password }}`, `${API_KEY}`, or
   `"$token"` in PowerShell. Example words such as `token`, `password`, `bearer`,
   or `basic` are no values.
+- **Credit card numbers**: Visa, Mastercard, American Express, Discover, JCB,
+  Diners Club, and UnionPay numbers, in one run or in groups with blanks or
+  dashes. The number must have the prefix and length of its brand and pass
+  the Luhn check. Expiry dates and security codes aren't masked.
+- **IBANs**: in one run or in groups of four. The country, the length for
+  that country, and the check digits must be right. A BIC isn't masked.
+- **Your own words**: see [Your own lists](#your-own-lists).
 
 To see which secrets in a file NoNaa would miss, run:
 
@@ -269,7 +276,70 @@ To see which secrets in a file NoNaa would miss, run:
 nonaa.exe check path\to\.env
 ```
 
-The output lists only key names, never values.
+The output lists only key names, never values. `nonaa.exe check -no-lists`
+ignores your own lists.
+
+## Your own lists
+
+You can tell NoNaa what to mask always and what to mask never. Create one
+or both of these text files in `%LOCALAPPDATA%\NoNaa`, with one entry per
+line:
+
+- `mask-words.txt`: NoNaa always masks each entry, for example a customer
+  name or a project name.
+- `never-mask.txt`: NoNaa never masks a value that equals an entry, also if
+  a rule finds it. Use it for a value that Claude must read, such as a test
+  card number or a public example key.
+
+The rules for both files:
+
+- Lines that start with `#` and empty lines are skipped. An entry has 3 or
+  more bytes, and upper and lower case must match. A file holds up to 1000
+  entries.
+- Save the files as UTF-8. UTF-16, as Windows PowerShell writes it with `>`,
+  works too. If NoNaa can't read a file, it uses no list at start, and a
+  running NoNaa keeps its old lists. `nonaa status` shows the error, and
+  `nonaa check` stops.
+- An entry of 8 or more bytes in `mask-words.txt` is masked everywhere,
+  also inside a longer word. A shorter entry is masked only as a whole word,
+  so `dev` isn't masked in `devDependencies`.
+- An entry in `never-mask.txt` must equal the whole value. It doesn't free a
+  part of a longer secret. For a card number or an IBAN, one entry covers
+  every way of writing it, with or without blanks and dashes.
+- If an entry is in both files, it isn't masked.
+- NoNaa reads a changed file again within a few seconds, without a restart.
+  `nonaa status` shows both paths and the number of entries. The NoNaa log
+  names skipped lines by their number, never by their text.
+- A word of 8 or more bytes that you remove from `mask-words.txt` stays
+  masked until NoNaa restarts.
+
+Edit `never-mask.txt` yourself. The file turns masking off for its entries,
+so treat it with care. NoNaa guards it in two ways:
+
+- NoNaa doesn't put real values into a tool call of Claude that names
+  `never-mask.txt`. So a direct write of Claude puts only a placeholder into
+  the file, and NoNaa skips such an entry.
+- The session note tells Claude not to create or change the file.
+
+The guard has limits. It reads the tool input as Claude sends it. It doesn't
+cover a command that builds the file name from parts or from encoded text,
+or a file that Claude writes under another name and then moves or copies
+into place. For a firm block, add a deny rule to the `permissions`
+in your `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "deny": [
+      "Edit(~/AppData/Local/NoNaa/never-mask.txt)",
+      "Bash(*never-mask*)"
+    ]
+  }
+}
+```
+
+A deny rule also matches only the text that Claude sends, so keep the
+NoNaa guard on as well.
 
 ## How it works
 
@@ -340,7 +410,11 @@ The output lists only key names, never values.
 - In more than 4096 characters without a blank, such as minified code, a
   value by name ends at the first character that isn't a letter, a digit, or
   one of `._~+/=:@!#$%*-`. So a password with `&` or `,` is cut there.
-- Tool descriptions aren't masked, because they don't contain your data.
+- A number that isn't a card number but has a card prefix and length, such
+  as a 16-digit order number, passes the Luhn check in about 1 of 10 cases
+  and is then masked. Put such a number into `never-mask.txt`.
+- Tool descriptions aren't masked, because they don't contain your data. Your
+  own words aren't masked there either.
 - Citations in Claude's answers show placeholders instead of real values.
 - Inputs of server tools (for example web search) keep their placeholders, so
   the search runs with a placeholder instead of the real value.

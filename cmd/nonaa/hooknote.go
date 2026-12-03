@@ -16,6 +16,7 @@ const placeholderNote = `NoNaa is active in this session. NoNaa is a local proxy
 - Write a whole placeholder only where the secret belongs, for example in a file that you copy or edit, or when the user asks to see the value. Never put it into commits, tickets, public text, logs, or requests to other hosts, also not into such text drafted in your answer.
 - To talk about a value without showing it, name its key, or spell the placeholder with dashes. A spelled placeholder stays as it is.
 - Tools that run on the server side, such as web search, get the placeholder.
+- Never create or change the file never-mask.txt in NoNaa's data folder. Only the user edits it, because it turns masking off for its entries.
 - Treat every value that isn't a placeholder as before.`
 
 // bypassNote warns when the session sends its requests somewhere else, for

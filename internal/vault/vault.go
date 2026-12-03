@@ -53,11 +53,19 @@ type Vault struct {
 	byValue  map[string]string // value -> placeholder
 	restored map[string]bool   // values that Unmask put back into responses
 	global   *strings.Replacer // values >= MinGlobalLen; nil if stale
+	// never holds values that the user listed in never-mask.txt. They are
+	// not masked any more, but their placeholders stay known, so placeholders
+	// already in the conversation still turn back into the value.
+	never map[string]bool
+	// neverNumbers holds the never entries that can be a card number or an
+	// IBAN, without blanks and "-" (see numberKey).
+	neverNumbers map[string]bool
 }
 
 // New returns an empty vault that uses key for the HMAC.
 func New(key []byte) *Vault {
-	return &Vault{key: key, byPH: map[string]string{}, byValue: map[string]string{}, restored: map[string]bool{}}
+	return &Vault{key: key, byPH: map[string]string{}, byValue: map[string]string{}, restored: map[string]bool{},
+		never: map[string]bool{}}
 }
 
 // Key returns the HMAC key. The proxy uses it to prove its identity.
@@ -121,6 +129,55 @@ func (v *Vault) Add(value string) string {
 	}
 	v.mu.Unlock()
 	return ph
+}
+
+// SetNever sets the values that are never masked, as listed by the user.
+// It replaces the earlier set.
+func (v *Vault) SetNever(values []string) {
+	never := make(map[string]bool, len(values))
+	numbers := map[string]bool{}
+	for _, value := range values {
+		never[value] = true
+		if key, ok := numberKey(value); ok {
+			numbers[key] = true
+		}
+	}
+	v.mu.Lock()
+	v.never = never
+	v.neverNumbers = numbers
+	v.global = nil
+	v.mu.Unlock()
+}
+
+func (v *Vault) isNever(value string) bool {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	return v.isNeverLocked(value)
+}
+
+// isNeverLocked reports whether value is never masked; v.mu must be held.
+func (v *Vault) isNeverLocked(value string) bool {
+	if v.never[value] {
+		return true
+	}
+	key, ok := numberKey(value)
+	return ok && v.neverNumbers[key]
+}
+
+// numberKey returns value without blanks and "-" if it can be a card number
+// or an IBAN: 14 to 34 digits and upper-case letters. So one never entry
+// covers every way of writing the number.
+func numberKey(value string) (string, bool) {
+	key := strings.NewReplacer(" ", "", "-", "").Replace(value)
+	if len(key) < 14 || len(key) > 34 {
+		return "", false
+	}
+	for i := 0; i < len(key); i++ {
+		if c := key[i]; (c < '0' || c > '9') && (c < 'A' || c > 'Z') {
+			return "", false
+		}
+	}
+	return key, true
 }
 
 // MaskGlobal replaces every known value of MinGlobalLen or more characters
@@ -196,7 +253,7 @@ func (v *Vault) MaskWords(s string, values []string) string {
 	values = append([]string(nil), values...)
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	for _, value := range values {
-		if value != "" && strings.Contains(s, value) {
+		if value != "" && strings.Contains(s, value) && !v.isNever(value) {
 			s = replaceWord(s, value, v.Add(value))
 		}
 	}
@@ -307,7 +364,7 @@ func (v *Vault) buildGlobal() *strings.Replacer {
 	if v.global == nil {
 		var values []string
 		for value := range v.byValue {
-			if len(value) >= MinGlobalLen {
+			if len(value) >= MinGlobalLen && !v.isNeverLocked(value) {
 				values = append(values, value)
 			}
 		}

@@ -97,6 +97,9 @@ type Config struct {
 	// Route returns the route for the masked paths; nil means always the
 	// anthropic route (Upstream).
 	Route func() route.Route
+	// BeforeMask runs before each masked request, for example to reload the
+	// user's word lists. nil means nothing.
+	BeforeMask func()
 }
 
 // Server is the NoNaa HTTP handler.
@@ -207,6 +210,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		note = "rejected: no credential"
 		writeError(rec, http.StatusUnauthorized, "authentication_error", "NoNaa forwards only requests with an API key or a login token")
 	case maskedPaths[r.URL.Path] && r.Method == http.MethodPost:
+		if s.cfg.BeforeMask != nil {
+			s.cfg.BeforeMask()
+		}
 		rt := s.currentRoute()
 		r = r.WithContext(context.WithValue(r.Context(), routeKey{}, rt))
 		var ok bool

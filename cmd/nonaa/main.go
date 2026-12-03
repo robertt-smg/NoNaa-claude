@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/robertt-smg/NoNaa-claude/internal/mask"
 	"github.com/robertt-smg/NoNaa-claude/internal/proxy"
 	"github.com/robertt-smg/NoNaa-claude/internal/route"
+	"github.com/robertt-smg/NoNaa-claude/internal/userlist"
 	"github.com/robertt-smg/NoNaa-claude/internal/vault"
 )
 
@@ -41,6 +43,7 @@ Usage:
   nonaa uninstall    Remove NoNaa from Claude Code (turns protection off)
   nonaa status       Show whether NoNaa is set up and running
   nonaa check FILE   Show which secret keys in FILE would NOT be masked
+                     (-no-lists ignores your word lists)
   nonaa route        Show or change the route: anthropic, or magpie [--model M]
   nonaa serve        Run the proxy in the foreground
   nonaa ensure       Start the proxy if it is not running (used by the hook)
@@ -124,16 +127,19 @@ func runServe(args []string) error {
 	}
 	upstream, _ := url.Parse(upstreamURL)
 	routes := route.NewWatcher(routeFile(paths), *port, logger.Printf)
+	masker := mask.New(det, vault.New(key))
+	lists := newListReloader(paths.DataDir, det, masker, logger.Printf)
 	srv := proxy.New(proxy.Config{
-		Upstream: upstream,
-		Masker:   mask.New(det, vault.New(key)),
-		Log:      logger,
-		Owner:    owner(),
-		AuthKey:  key,
-		Port:     *port,
-		Version:  version,
-		DumpDir:  *dumpDir,
-		Route:    routes.Current,
+		Upstream:   upstream,
+		Masker:     masker,
+		Log:        logger,
+		Owner:      owner(),
+		AuthKey:    key,
+		Port:       *port,
+		Version:    version,
+		DumpDir:    *dumpDir,
+		Route:      routes.Current,
+		BeforeMask: lists.check,
 	})
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	ln, err := net.Listen("tcp", addr)
@@ -282,6 +288,12 @@ func runStatus() error {
 	if env := os.Getenv("ANTHROPIC_BASE_URL"); env != "" && env != install.BaseURL(port) {
 		fmt.Println("WARNING:    ANTHROPIC_BASE_URL is set to", env, "in this environment; it overrides NoNaa")
 	}
+	if l, err := userlist.Load(paths.DataDir); err != nil {
+		fmt.Println("Word lists:", err)
+	} else {
+		fmt.Println("Mask list: ", len(l.Mask), "entries in", filepath.Join(paths.DataDir, userlist.MaskFile))
+		fmt.Println("Never list:", len(l.Never), "entries in", filepath.Join(paths.DataDir, userlist.NeverFile))
+	}
 	fmt.Println("Log:       ", paths.Log)
 	fmt.Println("Note:       ANTHROPIC_BASE_URL in a project's .claude/settings.json also overrides NoNaa.")
 	return nil
@@ -298,13 +310,31 @@ func currentPort(paths install.Paths) int {
 
 // runCheck shows, per file, which secret-named keys would not be masked.
 // It never prints values.
-func runCheck(files []string) error {
+func runCheck(args []string) error {
+	fs := flag.NewFlagSet("check", flag.ExitOnError)
+	noLists := fs.Bool("no-lists", false, "ignore mask-words.txt and never-mask.txt")
+	fs.Parse(args)
+	files := fs.Args()
 	if len(files) == 0 {
-		return errors.New("usage: nonaa check FILE...")
+		return errors.New("usage: nonaa check [-no-lists] FILE...")
 	}
 	det, err := detect.New()
 	if err != nil {
 		return err
+	}
+	var never []string
+	if !*noLists {
+		if paths, err := install.DefaultPaths(); err == nil {
+			l, err := userlist.Load(paths.DataDir)
+			if err != nil {
+				return err
+			}
+			det.SetLists(l.Mask, l.Never)
+			never = l.Never
+			if len(l.Mask)+len(l.Never) > 0 {
+				fmt.Println("Word lists:", len(l.Mask), "to mask,", len(l.Never), "never to mask (-no-lists ignores them)")
+			}
+		}
 	}
 	key := make([]byte, 32)
 	total, missed, refs := 0, 0, 0
@@ -315,6 +345,7 @@ func runCheck(files []string) error {
 			continue
 		}
 		m := mask.New(det, vault.New(key))
+		m.SetNever(never)
 		masked, rules := m.MaskText(string(data))
 		var unmasked []string
 		secretKeys := 0

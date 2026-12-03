@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
@@ -31,7 +34,34 @@ type Finding struct {
 type Detector struct {
 	mu    sync.Mutex
 	gl    *gldetect.Detector
+	state atomic.Pointer[detectorState]
+}
+
+// detectorState holds the user lists and the findings cache for them. A new
+// list gives a new state with an empty cache, so a Find that started with
+// the old lists can't store its result in the new cache.
+type detectorState struct {
 	cache *lruCache
+	mask  []string        // user words, always masked
+	never map[string]bool // values that are never masked
+	// neverCompact holds the never entries without blanks and "-", for
+	// card numbers and IBANs, which can be written in several ways.
+	neverCompact map[string]bool
+}
+
+// UserWordRuleID is the rule ID of the user's own words.
+const UserWordRuleID = "nonaa-user-word"
+
+// SetLists sets the user's words to mask and values never to mask, and
+// clears the findings cache. It is safe while Find runs.
+func (d *Detector) SetLists(mask, never []string) {
+	st := &detectorState{cache: newLRU(8192), mask: append([]string(nil), mask...),
+		never: map[string]bool{}, neverCompact: map[string]bool{}}
+	for _, v := range never {
+		st.never[v] = true
+		st.neverCompact[compactNumber(v)] = true
+	}
+	d.state.Store(st)
 }
 
 var (
@@ -52,7 +82,9 @@ func New() (*Detector, error) {
 	gl.MaxDecodeDepth = 0
 	// A "gitleaks:allow" comment on a line must not turn the rules off.
 	gl.IgnoreGitleaksAllow = true
-	return &Detector{gl: gl, cache: newLRU(8192)}, nil
+	d := &Detector{gl: gl}
+	d.SetLists(nil, nil)
+	return d, nil
 }
 
 // loadConfig builds the gitleaks config once. gitleaks extends the default
@@ -302,19 +334,26 @@ func (d *Detector) Find(text string) []Finding {
 	if len(text) < 3 {
 		return nil
 	}
+	st := d.state.Load()
 	key := sha256.Sum256([]byte(text))
-	if f, ok := d.cache.get(key); ok {
+	if f, ok := st.cache.get(key); ok {
 		return f
 	}
 
 	seen := map[string]bool{}
 	var findings []Finding
-	add := func(rule, value string) {
-		if seen[value] || isReference(value) || isDummy(value) || strings.TrimSpace(value) == "" {
+	keep := func(rule, value string) {
+		if seen[value] || st.never[value] ||
+			(rule == CreditCardRuleID || rule == IBANRuleID) && st.neverCompact[compactNumber(value)] {
 			return
 		}
 		seen[value] = true
 		findings = append(findings, Finding{RuleID: rule, Value: value})
+	}
+	add := func(rule, value string) {
+		if !isReference(value) && !isDummy(value) && strings.TrimSpace(value) != "" {
+			keep(rule, value)
+		}
 	}
 
 	d.mu.Lock()
@@ -340,8 +379,21 @@ func (d *Detector) Find(text string) []Finding {
 	for _, v := range findCookieSecrets(text) {
 		add(CookieRuleID, v)
 	}
+	for _, v := range findCreditCards(text) {
+		add(CreditCardRuleID, v)
+	}
+	for _, v := range findIBANs(text) {
+		add(IBANRuleID, v)
+	}
+	// The user's own words skip the filters for examples and references:
+	// the user listed them on purpose.
+	for _, w := range st.mask {
+		if containsWord(text, w) {
+			keep(UserWordRuleID, w)
+		}
+	}
 
-	d.cache.put(key, findings)
+	st.cache.put(key, findings)
 	return findings
 }
 
@@ -387,3 +439,29 @@ func (c *lruCache) put(key [32]byte, findings []Finding) {
 		delete(c.items, oldest.Value.(*lruEntry).key)
 	}
 }
+
+// containsWord reports whether w occurs in text. A word shorter than
+// vault.MinGlobalLen (8) must stand as a whole word, so "dev" is not found
+// in "devDependencies"; a longer word is found anywhere, as each value of
+// that length is masked anywhere.
+func containsWord(text, w string) bool {
+	if len(w) >= 8 {
+		return strings.Contains(text, w)
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], w)
+		if j < 0 {
+			return false
+		}
+		start := i + j
+		end := start + len(w)
+		before, _ := utf8.DecodeLastRuneInString(text[:start])
+		after, _ := utf8.DecodeRuneInString(text[end:])
+		if (start == 0 || !isWordChar(before)) && (end == len(text) || !isWordChar(after)) {
+			return true
+		}
+		i = start + 1
+	}
+}
+
+func isWordChar(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }
