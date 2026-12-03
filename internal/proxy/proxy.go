@@ -38,6 +38,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/robertt-smg/NoNaa-claude/internal/install"
 	"github.com/robertt-smg/NoNaa-claude/internal/jsontree"
 	"github.com/robertt-smg/NoNaa-claude/internal/mask"
 	"github.com/robertt-smg/NoNaa-claude/internal/route"
@@ -196,6 +197,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	note := ""
 
+	// Magpie recognizes a loopback address with a path as a proxy, and asks
+	// GET /claude-code/?self=<nonce> to verify that NoNaa relays to it.
+	// Below that path, Claude Code sends /v1/messages. Remove the prefix so
+	// the rest of the routing sees the same paths as before.
+	if rest := strings.TrimPrefix(r.URL.Path, install.BasePath); rest != "/" && strings.HasPrefix(rest, "/") {
+		r.URL.Path = rest
+	}
+
 	switch {
 	case !isLoopbackHost(r.Host):
 		// Blocks DNS rebinding: a web page must not talk to NoNaa.
@@ -209,6 +218,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// keeps web pages from feeding the vault through no-cors requests.
 		note = "rejected: browser request (Origin header)"
 		writeError(rec, http.StatusForbidden, "permission_error", "NoNaa does not accept requests from web pages")
+	case r.URL.Path == install.BasePath || r.URL.Path == install.BasePath+"/":
+		note = s.relayMagpieSelfCheck(rec, r)
 	case maskedPaths[r.URL.Path] && r.Method == http.MethodPost && !hasCredential(r):
 		note = "rejected: no credential"
 		writeError(rec, http.StatusUnauthorized, "authentication_error", "NoNaa forwards only requests with an API key or a login token")
@@ -352,6 +363,54 @@ func (s *Server) health(w http.ResponseWriter, nonce string) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(h)
+}
+
+// relayMagpieSelfCheck handles GET /claude-code/?self=<nonce>. Magpie sends
+// this to verify that the base URL reaches magpie through a proxy. On the
+// magpie route, NoNaa relays the question to magpie and returns the answer.
+// On the anthropic route, 404: magpie then knows not to keep this address.
+// It returns the note for the request log.
+func (s *Server) relayMagpieSelfCheck(w http.ResponseWriter, r *http.Request) string {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return "rejected: relay only accepts GET"
+	}
+	if hasBody(r) {
+		writeError(w, http.StatusBadRequest, "invalid_request_error", "the relay does not accept a body")
+		return "rejected: relay does not accept a body"
+	}
+	nonce := r.URL.Query().Get("self")
+	if nonce == "" || len(nonce) > 128 {
+		w.WriteHeader(http.StatusBadRequest)
+		return "rejected: missing or oversized nonce"
+	}
+	rt := s.currentRoute()
+	if !rt.IsMagpie() {
+		w.WriteHeader(http.StatusNotFound)
+		return "rejected: relay only works on the " + route.Magpie + " route"
+	}
+	target := *rt.Upstream
+	target.Path = "/"
+	target.RawQuery = "self=" + url.QueryEscape(nonce)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target.String(), nil)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return "rejected: could not build relay request"
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		return "rejected: relay failed: " + err.Error()
+	}
+	defer resp.Body.Close()
+	for k, vv := range resp.Header {
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, resp.Body)
+	return fmt.Sprintf("relayed to %s status=%d", rt.Upstream.Host, resp.StatusCode)
 }
 
 func isLoopbackHost(hostport string) bool {

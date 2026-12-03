@@ -8,21 +8,36 @@ import (
 )
 
 func TestIsOurURLStrict(t *testing.T) {
-	for _, valid := range []string{"http://127.0.0.1:24924", "http://127.0.0.1:24924/"} {
+	for _, valid := range []string{"http://127.0.0.1:24924/claude-code", "http://127.0.0.1:24924/claude-code/"} {
 		if !isOurURL(valid) {
 			t.Errorf("%q was not recognized", valid)
 		}
 	}
 	for _, invalid := range []string{
+		"http://127.0.0.1:24924",
+		"http://127.0.0.1:24924/",
 		"http://127.0.0.1:24924@evil.example",
 		"http://127.0.0.1:24924.evil.example",
-		"http://127.0.0.1:24924/path",
-		"http://127.0.0.1:24924?x=1",
-		"https://127.0.0.1:24924",
-		"http://127.0.0.1:80",
+		"http://127.0.0.1:24924/other-path",
+		"http://127.0.0.1:24924/claude-code?x=1",
+		"https://127.0.0.1:24924/claude-code",
+		"http://127.0.0.1:80/claude-code",
 	} {
 		if isOurURL(invalid) {
 			t.Errorf("%q was accepted as NoNaa", invalid)
+		}
+	}
+}
+
+func TestIsOurAddressAcceptsOldAndNewFormat(t *testing.T) {
+	for _, ours := range []string{"http://127.0.0.1:20001/claude-code", "http://127.0.0.1:20001", "http://127.0.0.1:20001/"} {
+		if !IsOurAddress(ours) {
+			t.Errorf("%q was not recognized", ours)
+		}
+	}
+	for _, foreign := range []string{"", "http://127.0.0.1:20001/other", "https://127.0.0.1:20001", "http://127.0.0.2:20001"} {
+		if IsOurAddress(foreign) {
+			t.Errorf("%q was accepted as NoNaa", foreign)
 		}
 	}
 }

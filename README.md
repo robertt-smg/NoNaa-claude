@@ -241,6 +241,18 @@ $nonaa = "$env:LOCALAPPDATA\Programs\NoNaa\nonaa.exe"
 & $nonaa reconnect
 ```
 
+On the `magpie` route, magpie usually does not take over. NoNaa's address
+has the path `/claude-code`, for example
+`http://127.0.0.1:20001/claude-code`. magpie reads a loopback address with a
+path as a proxy in front of it, so it keeps this address when you change
+Claude Code settings there. This needs two conditions:
+
+- The NoNaa route is `magpie`.
+- Claude Code sends a key that magpie knows.
+
+If you update NoNaa from a version without the path, run `nonaa reconnect`
+once. It changes the address to the format with the path.
+
 The command sets `ANTHROPIC_BASE_URL` back to NoNaa and restores NoNaa's
 SessionStart hook. It keeps every other setting. A local gateway address
 becomes the magpie route, with the saved model and key. Requests therefore
@@ -513,7 +525,7 @@ nonaa serve -stderr
 ```
 
 Then start Claude Code in another terminal with
-`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>`. `nonaa status` shows your port.
+`ANTHROPIC_BASE_URL=http://127.0.0.1:<port>/claude-code`. `nonaa status` shows your port.
 
 ## License
 

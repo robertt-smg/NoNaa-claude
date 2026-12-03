@@ -87,8 +87,12 @@ func Port(owner string) int {
 	return 20000 + int(h.Sum32()%10000)
 }
 
+// BasePath is the path in the base URL. Magpie recognizes a loopback address
+// with a path as a proxy, so it keeps NoNaa's address when a model is picked.
+const BasePath = "/claude-code"
+
 // BaseURL is the address Claude Code sends its requests to.
-func BaseURL(port int) string { return fmt.Sprintf("http://127.0.0.1:%d", port) }
+func BaseURL(port int) string { return fmt.Sprintf("http://127.0.0.1:%d%s", port, BasePath) }
 
 // HookArgs are the arguments of the SessionStart hook.
 func HookArgs(port int) []string {
@@ -259,7 +263,7 @@ func addToSettings(data []byte, baseURL string, port int, exe string, args []str
 		return nil, "", errors.New(`"hooks.SessionStart" in settings.json must be a JSON array`)
 	}
 	gateway := ""
-	if current := env.GetString(baseURLKey); current != "" && current != baseURL && !isOurURL(current) {
+	if current := env.GetString(baseURLKey); current != "" && current != baseURL && !IsOurAddress(current) {
 		if allowLocalGateway {
 			if _, err := route.CheckURL(current, port); err == nil {
 				gateway = current
@@ -340,7 +344,7 @@ func RemoveFromSettings(data []byte, exe string) ([]byte, error) {
 		return nil, err
 	}
 	changed := false
-	if env := root.Get("env"); env != nil && env.Kind == jsontree.Object && isOurURL(env.GetString(baseURLKey)) {
+	if env := root.Get("env"); env != nil && env.Kind == jsontree.Object && IsOurAddress(env.GetString(baseURLKey)) {
 		env.Delete(baseURLKey)
 		changed = true
 		if len(env.Members) == 0 {
@@ -385,7 +389,7 @@ func IsInstalled(data []byte) bool {
 		return false
 	}
 	env := root.Get("env")
-	return env != nil && isOurURL(env.GetString(baseURLKey))
+	return env != nil && IsOurAddress(env.GetString(baseURLKey))
 }
 
 // InstalledPort returns the port in the NoNaa base URL of the settings.
@@ -399,8 +403,10 @@ func InstalledPort(data []byte) (int, bool) {
 		return 0, false
 	}
 	u := env.GetString(baseURLKey)
-	port, ok := ourURLPort(u)
-	return port, ok
+	if port, ok := ourURLPort(u); ok {
+		return port, true
+	}
+	return isOldURL(u)
 }
 
 // removeOurHooks removes NoNaa handlers from a SessionStart array, and
@@ -445,10 +451,31 @@ func isOurURL(raw string) bool {
 	return ok
 }
 
-func ourURLPort(raw string) (int, bool) {
+// IsOurAddress reports whether raw is a NoNaa address, in the current format
+// with the path or in the old format without it.
+func IsOurAddress(raw string) bool {
+	if isOurURL(raw) {
+		return true
+	}
+	_, ok := isOldURL(raw)
+	return ok
+}
+
+func ourURLPort(raw string) (int, bool) { return addressPort(raw, BasePath) }
+
+// isOldURL accepts the old address format without the path, for migration.
+func isOldURL(raw string) (int, bool) { return addressPort(raw, "") }
+
+// addressPort parses a NoNaa address and returns its port. The path of the
+// address must be wantPath, with or without a trailing slash.
+func addressPort(raw, wantPath string) (int, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "http" || u.User != nil || u.Opaque != "" ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return 0, false
+	}
+	path := strings.TrimSuffix(u.Path, "/")
+	if path != wantPath {
 		return 0, false
 	}
 	portText := u.Port()

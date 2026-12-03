@@ -67,7 +67,7 @@ func TestAutoReconnectDetectsSameSizeSameTimeChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign := bytes.Replace(data, []byte(install.BaseURL(reconnectTestPort)), []byte("http://127.0.0.1:28765"), 1)
+	foreign := bytes.Replace(data, []byte(install.BaseURL(reconnectTestPort)), []byte("http://127.0.0.1:28765"+install.BasePath), 1)
 	if len(foreign) != len(data) {
 		t.Fatal("test URLs have different lengths")
 	}

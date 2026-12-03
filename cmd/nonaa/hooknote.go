@@ -35,7 +35,10 @@ var otherProviders = []string{
 // the session sends its requests. An empty ANTHROPIC_BASE_URL means that a
 // setting cancelled it, and the session goes to the Anthropic API directly.
 func hookNote(getenv func(string) string, port int) string {
-	if strings.TrimRight(getenv("ANTHROPIC_BASE_URL"), "/") != install.BaseURL(port) {
+	raw := strings.TrimRight(getenv("ANTHROPIC_BASE_URL"), "/")
+	want := install.BaseURL(port)
+	oldWant := strings.TrimSuffix(want, install.BasePath)
+	if raw != want && raw != oldWant {
 		return bypassNote
 	}
 	for _, name := range otherProviders {

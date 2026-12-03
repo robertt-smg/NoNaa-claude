@@ -312,7 +312,7 @@ func runStatus() error {
 		fmt.Printf("Running:    no (port %d)\n", port)
 		fmt.Println("Auto reconnect: not active (NoNaa is not running)")
 	}
-	if env := os.Getenv("ANTHROPIC_BASE_URL"); env != "" && env != install.BaseURL(port) {
+	if env := os.Getenv("ANTHROPIC_BASE_URL"); env != "" && !install.IsOurAddress(env) {
 		fmt.Println("WARNING:    ANTHROPIC_BASE_URL is set to", route.SafeAddress(env), "in this environment; it overrides NoNaa")
 	}
 	if l, err := userlist.Load(paths.DataDir); err != nil {

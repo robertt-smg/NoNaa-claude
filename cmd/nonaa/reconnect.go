@@ -258,7 +258,7 @@ func runReconnectWith(args []string, probeFn func(int) (proxy.Health, probeResul
 		fmt.Println("Requests go to", rt.Describe()+".")
 	}
 	fmt.Println("Start a new Claude Code session. Sessions that are open stay unmasked.")
-	fmt.Println("magpie sets ANTHROPIC_BASE_URL again when you change Claude Code settings there.")
-	fmt.Println("Then run nonaa reconnect again, or use nonaa reconnect -auto.")
+	fmt.Println("On the magpie route, magpie keeps this address when you change Claude Code settings there.")
+	fmt.Println("On the anthropic route, magpie sets ANTHROPIC_BASE_URL again. Then run nonaa reconnect again, or use nonaa reconnect -auto.")
 	return nil
 }

@@ -37,7 +37,7 @@ func TestAddKeepsOrderAndOtherSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(out)
-	order := []string{`"cleanupPeriodDays"`, `"DISABLE_TELEMETRY"`, `"ANTHROPIC_BASE_URL": "http://127.0.0.1:23456"`,
+	order := []string{`"cleanupPeriodDays"`, `"DISABLE_TELEMETRY"`, `"ANTHROPIC_BASE_URL": "http://127.0.0.1:23456/claude-code"`,
 		`"PreToolUse"`, `"python guard.py"`, `"SessionStart"`, `"args": [`, `"model": "opus"`}
 	last := -1
 	for _, want := range order {
@@ -165,5 +165,96 @@ func TestRemoveWithoutNoNaaKeepsFileUnchanged(t *testing.T) {
 	out, err := RemoveFromSettings([]byte(in), exe)
 	if err != nil || string(out) != in {
 		t.Errorf("err=%v out=%s", err, out)
+	}
+}
+
+func TestBaseURLIncludesPath(t *testing.T) {
+	u := BaseURL(24924)
+	if u != "http://127.0.0.1:24924/claude-code" {
+		t.Errorf("BaseURL = %q, want path /claude-code", u)
+	}
+	if BasePath != "/claude-code" {
+		t.Errorf("BasePath = %q", BasePath)
+	}
+}
+
+func TestOurURLPortRequiresPath(t *testing.T) {
+	for _, valid := range []string{
+		"http://127.0.0.1:24924/claude-code",
+		"http://127.0.0.1:24924/claude-code/",
+	} {
+		if port, ok := ourURLPort(valid); !ok || port != 24924 {
+			t.Errorf("ourURLPort(%q) = %d, %v", valid, port, ok)
+		}
+	}
+	for _, invalid := range []string{
+		"http://127.0.0.1:24924",
+		"http://127.0.0.1:24924/",
+		"http://127.0.0.1:24924/other-path",
+		"http://127.0.0.1:24924/claude-code/extra",
+		"http://127.0.0.1:24924/claude-code?q=1",
+	} {
+		if _, ok := ourURLPort(invalid); ok {
+			t.Errorf("ourURLPort(%q) = ok, want not ok", invalid)
+		}
+	}
+}
+
+func TestIsOldURLAcceptsOldFormat(t *testing.T) {
+	for _, old := range []string{
+		"http://127.0.0.1:24924",
+		"http://127.0.0.1:24924/",
+	} {
+		if port, ok := isOldURL(old); !ok || port != 24924 {
+			t.Errorf("isOldURL(%q) = %d, %v", old, port, ok)
+		}
+	}
+	for _, invalid := range []string{
+		"http://127.0.0.1:24924/claude-code",
+		"http://127.0.0.1:24924/path",
+		"https://127.0.0.1:24924",
+		"http://localhost:24924",
+	} {
+		if _, ok := isOldURL(invalid); ok {
+			t.Errorf("isOldURL(%q) = ok for non-old format", invalid)
+		}
+	}
+}
+
+func TestInstalledPortAcceptsBothFormats(t *testing.T) {
+	newFormat := settingsWithURL("http://127.0.0.1:24924/claude-code")
+	if port, ok := InstalledPort([]byte(newFormat)); !ok || port != 24924 {
+		t.Errorf("InstalledPort(new) = %d, %v", port, ok)
+	}
+	oldFormat := settingsWithURL("http://127.0.0.1:24924")
+	if port, ok := InstalledPort([]byte(oldFormat)); !ok || port != 24924 {
+		t.Errorf("InstalledPort(old) = %d, %v", port, ok)
+	}
+}
+
+func TestAddReplacesOldFormatWithNew(t *testing.T) {
+	oldFormat := settingsWithURL("http://127.0.0.1:24924")
+	out, err := AddToSettings([]byte(oldFormat), BaseURL(24924), exe, HookArgs(24924))
+	if err != nil {
+		t.Fatalf("AddToSettings failed on old format: %v", err)
+	}
+	if !strings.Contains(string(out), "/claude-code") {
+		t.Errorf("old format not replaced with new:\n%s", out)
+	}
+}
+
+func TestRemoveRemovesBothFormats(t *testing.T) {
+	for _, addr := range []string{
+		"http://127.0.0.1:24924/claude-code",
+		"http://127.0.0.1:24924",
+	} {
+		in := settingsWithURL(addr)
+		out, err := RemoveFromSettings([]byte(in), exe)
+		if err != nil {
+			t.Fatalf("RemoveFromSettings(%q): %v", addr, err)
+		}
+		if strings.Contains(string(out), "ANTHROPIC_BASE_URL") {
+			t.Errorf("address not removed: %s", out)
+		}
 	}
 }

@@ -21,6 +21,7 @@ import (
 // seenRequest is what a fake upstream received.
 type seenRequest struct {
 	path   string
+	query  string
 	header http.Header
 	body   string
 }
@@ -36,7 +37,7 @@ func newFakeUpstream(t *testing.T, respond func(w http.ResponseWriter, r *http.R
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
-		f.seen = append(f.seen, seenRequest{r.URL.Path, r.Header.Clone(), string(body)})
+		f.seen = append(f.seen, seenRequest{r.URL.Path, r.URL.RawQuery, r.Header.Clone(), string(body)})
 		f.mu.Unlock()
 		respond(w, r)
 	}))
