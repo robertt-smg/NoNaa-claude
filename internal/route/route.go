@@ -33,6 +33,8 @@ const (
 // FileName is the route file in NoNaa's data folder.
 const FileName = "route.json"
 
+var errInvalidFile = errors.New("the route file is not valid")
+
 // Defaults of the magpie route, from magpie's README.
 const (
 	DefaultMagpieURL = "http://127.0.0.1:3425"
@@ -42,8 +44,11 @@ const (
 // File is the content of the route file. It keeps the magpie settings while
 // the anthropic route is active, so a switch back keeps the model.
 type File struct {
-	Active string       `json:"active"`
-	Magpie MagpieConfig `json:"magpie"`
+	Active           string       `json:"active"`
+	Magpie           MagpieConfig `json:"magpie"`
+	AutoReconnect    bool         `json:"autoReconnect,omitempty"`
+	ReconnectPending bool         `json:"reconnectPending,omitempty"`
+	ReconnectGateway string       `json:"reconnectGateway,omitempty"`
 }
 
 // MagpieConfig configures the magpie route.
@@ -125,7 +130,7 @@ func (f File) Route(ownPort int) (Route, error) {
 func CheckURL(raw string, ownPort int) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, fmt.Errorf("the magpie URL is not valid: %w", err)
+		return nil, errors.New("the magpie URL is not valid")
 	}
 	switch {
 	case u.Scheme != "http" && u.Scheme != "https":
@@ -152,6 +157,16 @@ func CheckURL(raw string, ownPort int) (*url.URL, error) {
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }
 
+// SafeAddress returns only the scheme and host of raw for display. It omits
+// user information, paths, queries and fragments, which can hold credentials.
+func SafeAddress(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "<invalid address>"
+	}
+	return u.Scheme + "://" + u.Host
+}
+
 // Load reads the route file. A missing file gives Default. Missing magpie
 // fields get the defaults.
 func Load(path string) (File, error) {
@@ -165,7 +180,7 @@ func Load(path string) (File, error) {
 	f := Default()
 	f.Active = ""
 	if err := json.Unmarshal(b, &f); err != nil {
-		return File{}, fmt.Errorf("%s is not valid JSON: %w", path, err)
+		return File{}, fmt.Errorf("%w: %s is not valid JSON: %v", errInvalidFile, path, err)
 	}
 	f.Active = strings.ToLower(strings.TrimSpace(f.Active))
 	if f.Magpie.URL == "" {
@@ -177,9 +192,55 @@ func Load(path string) (File, error) {
 	return f, nil
 }
 
+// DisableAutoReconnect turns off automatic repair. If the route file is
+// invalid, it preserves that file in a backup and writes a valid default file.
+// The running watcher can then read the disabled flag.
+func DisableAutoReconnect(path string, ownPort int) (backup string, err error) {
+	err = withLock(path, func() error {
+		f, loadErr := Load(path)
+		if loadErr == nil {
+			f.AutoReconnect = false
+			if _, validErr := f.Route(ownPort); validErr == nil {
+				return save(path, f, ownPort)
+			}
+		} else if !errors.Is(loadErr, errInvalidFile) {
+			return loadErr
+		}
+		candidate := fmt.Sprintf("%s.invalid-%d", path, time.Now().UnixNano())
+		if renameErr := os.Rename(path, candidate); renameErr != nil {
+			return renameErr
+		}
+		backup = candidate
+		f = Default()
+		f.AutoReconnect = false
+		return save(path, f, ownPort)
+	})
+	return backup, err
+}
+
+// Update holds the route-file lock while it loads, edits and saves the file.
+// The lock coordinates NoNaa processes. Other programs can still write the
+// file without the lock, so the atomic rename remains necessary.
+func Update(path string, ownPort int, edit func(*File) error) error {
+	return withLock(path, func() error {
+		f, err := Load(path)
+		if err != nil {
+			return err
+		}
+		if err := edit(&f); err != nil {
+			return err
+		}
+		return save(path, f, ownPort)
+	})
+}
+
 // Save checks f and writes it through a temporary file. On Windows, a
 // rename fails while another process reads the file, so it is retried.
 func Save(path string, f File, ownPort int) error {
+	return withLock(path, func() error { return save(path, f, ownPort) })
+}
+
+func save(path string, f File, ownPort int) error {
 	if _, err := f.Route(ownPort); err != nil {
 		return err
 	}
@@ -205,4 +266,35 @@ func Save(path string, f File, ownPort int) error {
 		os.Remove(tmp)
 	}
 	return err
+}
+
+func withLock(path string, fn func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lock := path + ".lock"
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := os.Mkdir(lock, 0o700)
+		if err == nil {
+			defer os.Remove(lock)
+			return fn()
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > 30*time.Second {
+			// Rename the stale directory instead of removing it. A competing
+			// process cannot remove a fresh lock after its own rename fails.
+			stale := fmt.Sprintf("%s.stale-%d-%d", lock, os.Getpid(), time.Now().UnixNano())
+			if renameErr := os.Rename(lock, stale); renameErr == nil {
+				os.Remove(stale)
+				continue
+			}
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the route file is locked by another NoNaa process; try again")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

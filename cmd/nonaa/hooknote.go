@@ -21,7 +21,7 @@ const placeholderNote = `NoNaa is active in this session. NoNaa is a local proxy
 
 // bypassNote warns when the session sends its requests somewhere else, for
 // example because a project setting overrides ANTHROPIC_BASE_URL.
-const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this PC: this session does NOT go through NoNaa, because ANTHROPIC_BASE_URL or a cloud provider setting sends it somewhere else. Secrets in this session are not masked. Tell the user this at the start of your first answer. If ANTHROPIC_BASE_URL points to another local gateway such as magpie, that tool took over Claude Code: the user should disconnect Claude Code there, run "nonaa install" again, and switch to the gateway with "nonaa route magpie".`
+const bypassNote = `Warning from NoNaa, the local secret-masking proxy on this PC: this session does NOT go through NoNaa, because ANTHROPIC_BASE_URL or a cloud provider setting sends it somewhere else. Secrets in this session are not masked. Tell the user this at the start of your first answer. If ANTHROPIC_BASE_URL points to another local gateway such as magpie, that tool took over Claude Code: the user should disconnect Claude Code there. For a local gateway such as magpie, run "nonaa reconnect" to restore masking and keep the gateway as NoNaa's route.`
 
 // otherProviders are the Claude Code variables that send a session to a
 // cloud provider instead of ANTHROPIC_BASE_URL.

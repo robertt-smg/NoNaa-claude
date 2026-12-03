@@ -67,12 +67,13 @@ var maskedPaths = map[string]bool{
 // health request with the per-user key, so a client can tell its own NoNaa
 // from a process that only claims to be it.
 type Health struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	Owner   string `json:"owner"`
-	PID     int    `json:"pid"`
-	Proof   string `json:"proof,omitempty"`
-	Route   string `json:"route,omitempty"` // the active route, without the key
+	Name          string `json:"name"`
+	Version       string `json:"version"`
+	Owner         string `json:"owner"`
+	PID           int    `json:"pid"`
+	Proof         string `json:"proof,omitempty"`
+	Route         string `json:"route,omitempty"` // the active route, without the key
+	AutoReconnect string `json:"autoReconnect,omitempty"`
 }
 
 // HealthProof is the expected Proof for nonce. It covers the port and the
@@ -97,6 +98,8 @@ type Config struct {
 	// Route returns the route for the masked paths; nil means always the
 	// anthropic route (Upstream).
 	Route func() route.Route
+	// AutoReconnect reports "on", "off" or "paused" in the health reply.
+	AutoReconnect func() string
 	// BeforeMask runs before each masked request, for example to reload the
 	// user's word lists. nil means nothing.
 	BeforeMask func()
@@ -341,6 +344,9 @@ func (s *Server) modifyResponse(resp *http.Response) error {
 func (s *Server) health(w http.ResponseWriter, nonce string) {
 	h := Health{Name: "nonaa", Version: s.cfg.Version, Owner: s.cfg.Owner, PID: os.Getpid(),
 		Route: s.currentRoute().Describe()}
+	if s.cfg.AutoReconnect != nil {
+		h.AutoReconnect = s.cfg.AutoReconnect()
+	}
 	if nonce != "" && len(nonce) <= 128 {
 		h.Proof = HealthProof(s.cfg.AuthKey, nonce, s.cfg.Port, h.PID)
 	}

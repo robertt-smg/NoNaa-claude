@@ -14,15 +14,21 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/robertt-smg/NoNaa-claude/internal/jsontree"
+	"github.com/robertt-smg/NoNaa-claude/internal/route"
 )
 
 const baseURLKey = "ANTHROPIC_BASE_URL"
+
+// ErrSettingsChanged reports an external write during a settings update.
+var ErrSettingsChanged = errors.New("settings changed while NoNaa wrote them; try again")
 
 // Paths are the files NoNaa uses.
 type Paths struct {
@@ -172,37 +178,97 @@ func UpdateSettingsFile(path string, edit func([]byte) ([]byte, error)) (string,
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	tmp := path + ".nonaa-tmp"
-	if err := os.WriteFile(tmp, updated, 0o600); err != nil {
+	tmp, err := writeSettingsTemp(path, updated)
+	if err != nil {
 		return "", err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	// Claude Code and other tools can change the settings while NoNaa edits
+	// them. Never replace such a change with the copy that NoNaa read.
+	current, readErr := os.ReadFile(path)
+	if errors.Is(readErr, os.ErrNotExist) {
+		current = nil
+	} else if readErr != nil {
+		os.Remove(tmp)
+		return "", readErr
+	}
+	if !bytes.Equal(current, old) {
+		os.Remove(tmp)
+		return "", ErrSettingsChanged
+	}
+	for i := 0; ; i++ {
+		err = os.Rename(tmp, path)
+		if err == nil || i == 20 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return backup, err
+}
+
+func writeSettingsTemp(path string, data []byte) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(path), ".nonaa-settings-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
 		os.Remove(tmp)
 		return "", err
 	}
-	return backup, nil
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
 }
 
 // BackupPath is where the settings from before NoNaa are kept.
 func BackupPath(settings string) string { return settings + ".nonaa-backup" }
 
-// AddToSettings sets the base URL and adds the SessionStart hook.
+// AddToSettings sets the base URL and adds the SessionStart hook. It
+// refuses to replace another gateway; ReconnectSettings handles that case.
 func AddToSettings(data []byte, baseURL, exe string, args []string) ([]byte, error) {
+	out, _, err := addToSettings(data, baseURL, 0, exe, args, false)
+	return out, err
+}
+
+// ReconnectSettings sets the base URL back to NoNaa and adds the SessionStart
+// hook. A gateway on this PC is returned in gateway, so the caller can keep
+// that path through NoNaa's magpie route. A non-local gateway is refused.
+func ReconnectSettings(data []byte, port int, exe string, args []string) ([]byte, string, error) {
+	return addToSettings(data, BaseURL(port), port, exe, args, true)
+}
+
+func addToSettings(data []byte, baseURL string, port int, exe string, args []string,
+	allowLocalGateway bool) ([]byte, string, error) {
 	root, err := parseSettings(data)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	env := child(root, "env", jsontree.NewObject)
 	hooks := child(root, "hooks", jsontree.NewObject)
 	if env.Kind != jsontree.Object || hooks.Kind != jsontree.Object {
-		return nil, errors.New(`"env" and "hooks" in settings.json must be JSON objects`)
+		return nil, "", errors.New(`"env" and "hooks" in settings.json must be JSON objects`)
 	}
 	sessionStart := child(hooks, "SessionStart", func() *jsontree.Node { return jsontree.NewArray() })
 	if sessionStart.Kind != jsontree.Array {
-		return nil, errors.New(`"hooks.SessionStart" in settings.json must be a JSON array`)
+		return nil, "", errors.New(`"hooks.SessionStart" in settings.json must be a JSON array`)
 	}
+	gateway := ""
 	if current := env.GetString(baseURLKey); current != "" && current != baseURL && !isOurURL(current) {
-		return nil, fmt.Errorf("%s is already set to %q; NoNaa cannot replace another gateway; disconnect Claude Code in that tool first. For a magpie gateway, use \"nonaa route magpie\" after the install", baseURLKey, current)
+		if allowLocalGateway {
+			if _, err := route.CheckURL(current, port); err == nil {
+				gateway = current
+			} else {
+				return nil, "", fmt.Errorf("%s is set to %s, which is not a local gateway; NoNaa cannot keep that path. Disconnect Claude Code in that tool and run \"nonaa install\"", baseURLKey, route.SafeAddress(current))
+			}
+		} else {
+			return nil, "", fmt.Errorf("%s is already set to %s; NoNaa cannot replace another gateway with \"nonaa install\". Disconnect Claude Code in that tool first. For a local gateway, use \"nonaa reconnect\"", baseURLKey, route.SafeAddress(current))
+		}
 	}
 	env.Set(baseURLKey, jsontree.NewString(baseURL))
 
@@ -220,7 +286,48 @@ func AddToSettings(data []byte, baseURL, exe string, args []string) ([]byte, err
 	entry.Set("hooks", jsontree.NewArray(handler))
 	sessionStart.Elems = append(sessionStart.Elems, entry)
 
-	return encodeSettings(root), nil
+	return encodeSettings(root), gateway, nil
+}
+
+// HookPort returns the -port argument of NoNaa's SessionStart hook.
+func HookPort(data []byte, exe string) (int, bool) {
+	root, err := parseSettings(data)
+	if err != nil {
+		return 0, false
+	}
+	hooks := root.Get("hooks")
+	if hooks == nil || hooks.Kind != jsontree.Object {
+		return 0, false
+	}
+	sessionStart := hooks.Get("SessionStart")
+	if sessionStart == nil || sessionStart.Kind != jsontree.Array {
+		return 0, false
+	}
+	for _, entry := range sessionStart.Elems {
+		handlers := entry.Get("hooks")
+		if handlers == nil || handlers.Kind != jsontree.Array {
+			continue
+		}
+		for _, h := range handlers.Elems {
+			if !isOurHook(h, exe) {
+				continue
+			}
+			args := h.Get("args")
+			if args == nil || args.Kind != jsontree.Array {
+				continue
+			}
+			for i := 0; i+1 < len(args.Elems); i++ {
+				if args.Elems[i].Kind == jsontree.String && args.Elems[i].Str == "-port" &&
+					args.Elems[i+1].Kind == jsontree.String {
+					port, err := strconv.Atoi(args.Elems[i+1].Str)
+					if err == nil && port >= MinPort && port <= MaxPort {
+						return port, true
+					}
+				}
+			}
+		}
+	}
+	return 0, false
 }
 
 // RemoveFromSettings removes what AddToSettings added.
@@ -292,12 +399,8 @@ func InstalledPort(data []byte) (int, bool) {
 		return 0, false
 	}
 	u := env.GetString(baseURLKey)
-	if !isOurURL(u) {
-		return 0, false
-	}
-	var port int
-	fmt.Sscanf(strings.TrimPrefix(u, "http://127.0.0.1:"), "%d", &port)
-	return port, true
+	port, ok := ourURLPort(u)
+	return port, ok
 }
 
 // removeOurHooks removes NoNaa handlers from a SessionStart array, and
@@ -337,13 +440,26 @@ func isOurHook(h *jsontree.Node, exe string) bool {
 		strings.EqualFold(filepath.Base(cmd), filepath.Base(exe)) && strings.Contains(strings.ToLower(cmd), "nonaa")
 }
 
-func isOurURL(u string) bool {
-	if !strings.HasPrefix(u, "http://127.0.0.1:") {
-		return false
+func isOurURL(raw string) bool {
+	_, ok := ourURLPort(raw)
+	return ok
+}
+
+func ourURLPort(raw string) (int, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || u.Opaque != "" ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return 0, false
 	}
-	var port int
-	_, err := fmt.Sscanf(strings.TrimPrefix(u, "http://127.0.0.1:"), "%d", &port)
-	return err == nil && port >= MinPort && port <= MaxPort
+	portText := u.Port()
+	if u.Host != "127.0.0.1:"+portText || portText == "" {
+		return 0, false
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil || strconv.Itoa(port) != portText || port < MinPort || port > MaxPort {
+		return 0, false
+	}
+	return port, true
 }
 
 func parseSettings(data []byte) (*jsontree.Node, error) {

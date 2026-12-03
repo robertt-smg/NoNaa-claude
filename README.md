@@ -211,7 +211,7 @@ Set up magpie like this:
 1. Don't connect Claude Code on magpie's **Agents** page. That changes
    `ANTHROPIC_BASE_URL` in your Claude Code settings to magpie, and Claude
    Code then bypasses NoNaa. `nonaa status` warns about it. If it happened,
-   disconnect Claude Code in magpie and run `nonaa install` again.
+   run `nonaa reconnect`.
 2. Don't set `ANTHROPIC_API_KEY=magpie` in your environment.
 3. Leave magpie's own privacy masking off, or add `NONAA_` to its "Never
    mask" list, so that it leaves NoNaa's placeholders alone.
@@ -228,6 +228,52 @@ first:
 
 ```json
 "ask": ["Bash(nonaa route:*)", "Bash(*nonaa.exe route:*)", "Bash(magpie:*)", "Bash(*magpie.exe:*)"]
+```
+
+## Reconnect after magpie took over
+
+magpie sets `ANTHROPIC_BASE_URL` to its own address when you change Claude
+Code settings there. Claude Code then bypasses NoNaa, and secrets are not
+masked. Restore NoNaa with:
+
+```powershell
+$nonaa = "$env:LOCALAPPDATA\Programs\NoNaa\nonaa.exe"
+& $nonaa reconnect
+```
+
+The command sets `ANTHROPIC_BASE_URL` back to NoNaa and restores NoNaa's
+SessionStart hook. It keeps every other setting. A local gateway address
+becomes the magpie route, with the saved model and key. Requests therefore
+keep their previous path, but NoNaa masks them again. The command refuses a
+non-local address and changes no file in that case.
+
+Start a new Claude Code session afterwards. Sessions that are already open
+keep their old environment and stay unmasked.
+
+Turn on automatic repair with:
+
+```powershell
+& $nonaa reconnect -auto
+```
+
+A running NoNaa then checks the settings file every 5 seconds. It repairs a
+changed address and sets the magpie route, as the command does. Use
+`nonaa reconnect -auto=false` to turn this off. `nonaa status` shows `on`,
+`off`, or `paused`. If `route.json` is invalid, disabling automatic repair
+preserves it as `route.json.invalid-<number>` and resets the route to
+`anthropic`.
+
+The automatic repair pauses until NoNaa restarts after 3 repairs in 10
+minutes, or after 20 repairs in total. This stops an endless fight with
+another program. Disconnect Claude Code in that program if this happens.
+An older running NoNaa does not support automatic repair; run `nonaa install`
+to update it.
+
+Add an `ask` rule for `nonaa reconnect` to your Claude Code permissions, so
+that Claude asks before it changes the connection:
+
+```json
+"ask": ["Bash(nonaa reconnect:*)", "Bash(*nonaa.exe reconnect:*)"]
 ```
 
 ## What NoNaa finds

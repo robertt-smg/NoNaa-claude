@@ -22,6 +22,7 @@ type Watcher struct {
 	checked time.Time
 	stamp   fileStamp
 	cur     atomic.Pointer[Route]
+	auto    atomic.Bool
 }
 
 type fileStamp struct {
@@ -37,10 +38,11 @@ func NewWatcher(path string, ownPort int, logf func(format string, args ...any))
 	w.cur.Store(&Route{Name: Anthropic})
 	w.stamp = w.stat()
 	w.checked = w.now()
-	if r, err := w.load(); err != nil {
+	if r, auto, err := w.load(); err != nil {
 		w.logf("route file not used, so the route is %s: %v", Anthropic, err)
 	} else {
 		w.cur.Store(&r)
+		w.auto.Store(auto)
 	}
 	w.logf("route: %s", w.Current().Describe())
 	return w
@@ -56,11 +58,14 @@ func (w *Watcher) Current() Route {
 		if st := w.stat(); st != w.stamp {
 			w.stamp = st
 			old := *w.cur.Load()
-			if r, err := w.load(); err != nil {
+			if r, auto, err := w.load(); err != nil {
 				w.logf("route file not used, so the route stays %s: %v", old.Describe(), err)
-			} else if r.Describe() != old.Describe() || r.Key != old.Key || r.upstream() != old.upstream() {
-				w.cur.Store(&r)
-				w.logf("route changed from %s to %s", old.Describe(), r.Describe())
+			} else {
+				w.auto.Store(auto)
+				if r.Describe() != old.Describe() || r.Key != old.Key || r.upstream() != old.upstream() {
+					w.cur.Store(&r)
+					w.logf("route changed from %s to %s", old.Describe(), r.Describe())
+				}
 			}
 		}
 	}
@@ -68,12 +73,16 @@ func (w *Watcher) Current() Route {
 	return *w.cur.Load()
 }
 
-func (w *Watcher) load() (Route, error) {
+// AutoReconnect reports whether NoNaa should repair the Claude Code base URL.
+func (w *Watcher) AutoReconnect() bool { return w.auto.Load() }
+
+func (w *Watcher) load() (Route, bool, error) {
 	f, err := Load(w.path)
 	if err != nil {
-		return Route{}, err
+		return Route{}, false, err
 	}
-	return f.Route(w.ownPort)
+	r, err := f.Route(w.ownPort)
+	return r, f.AutoReconnect, err
 }
 
 func (w *Watcher) stat() fileStamp {

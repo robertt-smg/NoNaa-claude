@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"encoding/hex"
@@ -45,6 +46,7 @@ Usage:
   nonaa check FILE   Show which secret keys in FILE would NOT be masked
                      (-no-lists ignores your word lists)
   nonaa route        Show or change the route: anthropic, or magpie [--model M]
+  nonaa reconnect    Set ANTHROPIC_BASE_URL back to NoNaa ([-auto])
   nonaa serve        Run the proxy in the foreground
   nonaa ensure       Start the proxy if it is not running (used by the hook)
   nonaa version      Show the version
@@ -72,6 +74,8 @@ func main() {
 		err = runCheck(args)
 	case "route":
 		err = runRoute(args)
+	case "reconnect":
+		err = runReconnect(args)
 	case "version":
 		fmt.Println(version)
 	case "help", "-h", "--help":
@@ -127,19 +131,35 @@ func runServe(args []string) error {
 	}
 	upstream, _ := url.Parse(upstreamURL)
 	routes := route.NewWatcher(routeFile(paths), *port, logger.Printf)
+	reconnect := newReconnector(paths, *port, routes, logger.Printf)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		ticker := time.NewTicker(autoReconnectEvery)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				reconnect.check()
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
 	masker := mask.New(det, vault.New(key))
 	lists := newListReloader(paths.DataDir, det, masker, logger.Printf)
 	srv := proxy.New(proxy.Config{
-		Upstream:   upstream,
-		Masker:     masker,
-		Log:        logger,
-		Owner:      owner(),
-		AuthKey:    key,
-		Port:       *port,
-		Version:    version,
-		DumpDir:    *dumpDir,
-		Route:      routes.Current,
-		BeforeMask: lists.check,
+		Upstream:      upstream,
+		Masker:        masker,
+		Log:           logger,
+		Owner:         owner(),
+		AuthKey:       key,
+		Port:          *port,
+		Version:       version,
+		DumpDir:       *dumpDir,
+		Route:         routes.Current,
+		AutoReconnect: reconnect.state,
+		BeforeMask:    lists.check,
 	})
 	addr := fmt.Sprintf("127.0.0.1:%d", *port)
 	ln, err := net.Listen("tcp", addr)
@@ -272,21 +292,28 @@ func runStatus() error {
 	fmt.Println("Version:   ", version)
 	fmt.Println("Installed: ", install.IsInstalled(settings))
 	if u := install.SettingsBaseURL(settings); u != "" && !install.IsInstalled(settings) {
-		fmt.Println("WARNING:    Claude Code settings send requests to", u, "and not to NoNaa.")
-		fmt.Println("            Another tool, such as magpie, changed it. Disconnect Claude Code there,")
-		fmt.Println("            run \"nonaa install\" again, and use \"nonaa route magpie\" for magpie.")
+		fmt.Println("WARNING:    Claude Code settings send requests to", route.SafeAddress(u), "and not to NoNaa.")
+		fmt.Println("            Another tool, such as magpie, changed it. For a local gateway,")
+		fmt.Println("            run \"nonaa reconnect\". Otherwise disconnect Claude Code there and run \"nonaa install\".")
 	}
 	switch h, result := probe(port); result {
 	case ours:
 		fmt.Printf("Running:    yes, version %s, pid %d, port %d\n", h.Version, h.PID, port)
 		fmt.Println("Route:     ", h.Route)
+		if h.AutoReconnect == "" {
+			fmt.Println("Auto reconnect: not supported by the running NoNaa")
+		} else {
+			fmt.Println("Auto reconnect:", h.AutoReconnect)
+		}
 	case foreign:
 		fmt.Printf("Running:    WARNING: port %d is used by a program that is not your NoNaa\n", port)
+		fmt.Println("Auto reconnect: unavailable (another program uses the port)")
 	default:
 		fmt.Printf("Running:    no (port %d)\n", port)
+		fmt.Println("Auto reconnect: not active (NoNaa is not running)")
 	}
 	if env := os.Getenv("ANTHROPIC_BASE_URL"); env != "" && env != install.BaseURL(port) {
-		fmt.Println("WARNING:    ANTHROPIC_BASE_URL is set to", env, "in this environment; it overrides NoNaa")
+		fmt.Println("WARNING:    ANTHROPIC_BASE_URL is set to", route.SafeAddress(env), "in this environment; it overrides NoNaa")
 	}
 	if l, err := userlist.Load(paths.DataDir); err != nil {
 		fmt.Println("Word lists:", err)
@@ -299,10 +326,11 @@ func runStatus() error {
 	return nil
 }
 
-// currentPort returns the port in the settings, or the default port.
+// currentPort returns the preserved hook port, the installed port, or the
+// default port. The hook survives when another tool replaces the base URL.
 func currentPort(paths install.Paths) int {
 	settings, _ := os.ReadFile(paths.Settings)
-	if port, ok := install.InstalledPort(settings); ok {
+	if port, err := reconnectPort(settings, paths.Exe, 0); err == nil {
 		return port
 	}
 	return install.Port(owner())

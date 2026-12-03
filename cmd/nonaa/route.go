@@ -26,18 +26,25 @@ func runRoute(args []string) error {
 	}
 	port := currentPort(paths)
 	path := routeFile(paths)
-	f, err := route.Load(path)
-	if err != nil {
-		return err
-	}
 	if len(args) == 0 {
+		f, err := route.Load(path)
+		if err != nil {
+			return err
+		}
 		return showRoute(f, port)
 	}
-	f, err = changeRoute(f, args, port)
-	if err != nil {
+	if err := route.Update(path, port, func(f *route.File) error {
+		updated, err := changeRoute(*f, args, port)
+		if err != nil {
+			return err
+		}
+		*f = updated
+		return nil
+	}); err != nil {
 		return err
 	}
-	if err := route.Save(path, f, port); err != nil {
+	f, err := route.Load(path)
+	if err != nil {
 		return err
 	}
 	rt, _ := f.Route(port)
@@ -46,6 +53,9 @@ func runRoute(args []string) error {
 	if rt.IsMagpie() {
 		fmt.Println("Masked requests now go to magpie. Magpie must be running.")
 		fmt.Println("If you switch back to anthropic later, start a new Claude Code session.")
+	} else {
+		fmt.Println("If magpie is connected to Claude Code, disconnect it there first.")
+		fmt.Println("Its settings are not for the Anthropic API.")
 	}
 	return nil
 }
@@ -79,6 +89,8 @@ func changeRoute(f route.File, args []string, port int) (route.File, error) {
 	if _, err := f.Route(port); err != nil {
 		return f, err
 	}
+	f.ReconnectPending = false
+	f.ReconnectGateway = ""
 	return f, nil
 }
 
