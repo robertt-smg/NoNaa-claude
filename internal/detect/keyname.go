@@ -35,6 +35,14 @@ var secretTokens = set("SECRET", "SECRETS", "PASSWORD", "PASSWORDS", "PASSWD", "
 // written without separators such as "dbpassword".
 var secretWords = []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "APIKEY", "CREDENTIAL", "PRIVATEKEY", "PASSPHRASE"}
 
+// secretSuffixes mark a name as secret when a token ends with them, as in
+// "NETPWD". A suffix is safer than "contains" for such a short word.
+var secretSuffixes = []string{"PWD"}
+
+// nonSecretSuffixTokens end in a secret suffix but hold no secret: the
+// shell's OLDPWD is the previous directory.
+var nonSecretSuffixTokens = set("OLDPWD")
+
 // skipLastTokens describe the secret, not hold it: KEY_FILE, TOKEN_URL, ...
 var skipLastTokens = set("FILE", "FILES", "PATH", "URL", "URI", "MODE", "DIR", "NAME", "TYPE",
 	"ENABLED", "ENABLE", "LENGTH", "LEN", "TTL", "PORT", "HOST", "FORMAT", "ALGORITHM", "ALG",
@@ -164,6 +172,11 @@ func IsSecretName(name string) bool {
 		}
 		for _, w := range secretWords {
 			if strings.Contains(t, w) {
+				return true
+			}
+		}
+		for _, s := range secretSuffixes {
+			if strings.HasSuffix(t, s) && !nonSecretSuffixTokens[t] {
 				return true
 			}
 		}

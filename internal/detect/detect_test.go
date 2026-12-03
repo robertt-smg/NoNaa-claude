@@ -258,6 +258,9 @@ func TestIsSecretName(t *testing.T) {
 		"PASSWORD_FILE": false, "TOKEN_TTL": false, "KEYCLOAK_URL": false, "USER": false,
 		"auth_user": false, "Description": false, "key": true, "cacheKey": false,
 		"SECRET_KEY": true, "sshKey": true, "KeyNameRuleID": false, "keyId": false,
+		"PWD": true, "DB_PWD": true, "DB-PWD": true, "AQ_FILE_SERVER_NETPWD": true, "netPwd": true,
+		"NETPWD": true, "NETPASSWORD": true, "PWD_FILE": false, "NETPWD_FILE": false, "PWDHASH": false,
+		"OLDPWD": false,
 	} {
 		if got := IsSecretName(name); got != want {
 			t.Errorf("IsSecretName(%q) = %v, want %v", name, got, want)
