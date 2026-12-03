@@ -260,10 +260,42 @@ func TestIsSecretName(t *testing.T) {
 		"SECRET_KEY": true, "sshKey": true, "KeyNameRuleID": false, "keyId": false,
 		"PWD": true, "DB_PWD": true, "DB-PWD": true, "AQ_FILE_SERVER_NETPWD": true, "netPwd": true,
 		"NETPWD": true, "NETPASSWORD": true, "PWD_FILE": false, "NETPWD_FILE": false, "PWDHASH": false,
-		"OLDPWD": false,
+		"OLDPWD": false, "NETPWD2": true, "DB_PWD2": true, "PWD12": true, "PWD2HASH": false,
 	} {
 		if got := IsSecretName(name); got != want {
 			t.Errorf("IsSecretName(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestPWDPathValues(t *testing.T) {
+	const pw = "Xq7vR2mK9pLs"
+	for text, want := range map[string]string{
+		"PWD=/var/lib/app":         "",
+		"ORIGPWD=~/work":           "",
+		`NETPWD=C:\Users\bob`:      "",
+		"NETPWD=D:/data":           "",
+		`SHARE_PWD=\\server\share`: "",
+		"PWD=./build":              "",
+		"NETPWD=" + pw:             pw,
+		"NETPWD2=" + pw:            pw,
+		"DB_PWD2=" + pw:            pw,
+		"DB_PASSWORD_PWD=/" + pw:   "/" + pw,
+		"PASSWORD=/" + pw:          "/" + pw,
+		"ORIGPWD=./out/bin":        "",
+		`NETPWD=..\share`:          "",
+		"NETPWD=~bob/" + pw:        "~bob/" + pw,
+		"PWD_KEY=/" + pw:           "/" + pw,
+	} {
+		got := findKeyNameSecrets(text)
+		if want == "" {
+			if len(got) != 0 {
+				t.Errorf("%q: unexpected findings %q", text, got)
+			}
+			continue
+		}
+		if !slices.Contains(got, want) {
+			t.Errorf("%q: findings %q do not contain %q", text, got, want)
 		}
 	}
 }

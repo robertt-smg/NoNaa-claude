@@ -27,7 +27,9 @@ var assignRe = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.-])(?:export[ \t]+)?["']?([
 // secretTokens mark a name as secret when one of its tokens equals them.
 // KEY is handled separately in isSecretKeyName, because "key" is so common
 // in code (map keys, cache keys).
-var secretTokens = set("SECRET", "SECRETS", "PASSWORD", "PASSWORDS", "PASSWD", "PASS", "PWD",
+// PWD is handled separately in pwdTokenRe, because it is also the shell's
+// working directory.
+var secretTokens = set("SECRET", "SECRETS", "PASSWORD", "PASSWORDS", "PASSWD", "PASS",
 	"APIKEY", "TOKEN", "TOKENS", "JWT", "PRIVATE", "COOKIE", "TOTP", "SALT", "RECOVERY",
 	"CREDENTIAL", "CREDENTIALS", "AUTH", "VAPID", "SEED", "SIGNING", "PASSPHRASE", "HMAC")
 
@@ -35,13 +37,27 @@ var secretTokens = set("SECRET", "SECRETS", "PASSWORD", "PASSWORDS", "PASSWD", "
 // written without separators such as "dbpassword".
 var secretWords = []string{"PASSWORD", "PASSWD", "SECRET", "TOKEN", "APIKEY", "CREDENTIAL", "PRIVATEKEY", "PASSPHRASE"}
 
-// secretSuffixes mark a name as secret when a token ends with them, as in
-// "NETPWD". A suffix is safer than "contains" for such a short word.
-var secretSuffixes = []string{"PWD"}
+// pwdTokenRe marks a token as secret when it ends in PWD, optionally with
+// digits: PWD, NETPWD, PWD2. A suffix is safer than "contains" for such a
+// short word, so PWDHASH stays unmasked.
+var pwdTokenRe = regexp.MustCompile(`PWD[0-9]*$`)
 
-// nonSecretSuffixTokens end in a secret suffix but hold no secret: the
-// shell's OLDPWD is the previous directory.
-var nonSecretSuffixTokens = set("OLDPWD")
+// nonSecretPWDTokens end in PWD but hold no secret: the shell's OLDPWD is
+// the previous directory.
+var nonSecretPWDTokens = set("OLDPWD")
+
+// pathValueRe matches a value that starts like a file system path: /x, ~/x,
+// ./x, ../x, C:\x, C:/x, or \\server\share.
+var pathValueRe = regexp.MustCompile(`^(?:~?/|\.\.?[/\\]|[A-Za-z]:[/\\]|\\\\)`)
+
+// nameKind tells why a name marks a secret.
+type nameKind int
+
+const (
+	notSecretName nameKind = iota
+	pwdOnlyName            // secret only because of a PWD token
+	secretName
+)
 
 // skipLastTokens describe the secret, not hold it: KEY_FILE, TOKEN_URL, ...
 var skipLastTokens = set("FILE", "FILES", "PATH", "URL", "URI", "MODE", "DIR", "NAME", "TYPE",
@@ -150,7 +166,7 @@ func FindAssignments(text string) []Assignment {
 func findKeyNameSecrets(text string) []string {
 	var out []string
 	for _, a := range FindAssignments(text) {
-		if IsSecretName(a.Name) && IsSecretValue(a.Value) && !repeatsName(a) {
+		if IsSecretName(a.Name) && IsSecretValue(a.Value) && !repeatsName(a) && !IsDirectory(a) {
 			out = append(out, a.Value)
 		}
 	}
@@ -158,27 +174,45 @@ func findKeyNameSecrets(text string) []string {
 }
 
 // IsSecretName reports whether a variable name marks its value as a secret.
-func IsSecretName(name string) bool {
+func IsSecretName(name string) bool { return classifyName(name) != notSecretName }
+
+// IsDirectory reports whether an assignment such as PWD=/home/u or
+// ORIGPWD=C:\work holds a directory, not a password: its name is secret
+// only because of PWD, and its value starts like a path. A name such as
+// DB_PASSWORD_PWD keeps its value masked also when it looks like a path.
+func IsDirectory(a Assignment) bool {
+	return classifyName(a.Name) == pwdOnlyName && pathValueRe.MatchString(a.Value)
+}
+
+func classifyName(name string) nameKind {
 	tokens := nameTokens(name)
 	if len(tokens) == 0 || skipLastTokens[tokens[len(tokens)-1]] && len(tokens) > 1 {
-		return false
+		return notSecretName
 	}
 	if isSecretKeyName(tokens) {
+		return secretName
+	}
+	kind := notSecretName
+	for _, t := range tokens {
+		if isSecretToken(t) {
+			return secretName
+		}
+		if pwdTokenRe.MatchString(t) && !nonSecretPWDTokens[t] {
+			kind = pwdOnlyName
+		}
+	}
+	return kind
+}
+
+// isSecretToken reports whether a token other than a PWD token marks a
+// secret.
+func isSecretToken(t string) bool {
+	if secretTokens[t] {
 		return true
 	}
-	for _, t := range tokens {
-		if secretTokens[t] {
+	for _, w := range secretWords {
+		if strings.Contains(t, w) {
 			return true
-		}
-		for _, w := range secretWords {
-			if strings.Contains(t, w) {
-				return true
-			}
-		}
-		for _, s := range secretSuffixes {
-			if strings.HasSuffix(t, s) && !nonSecretSuffixTokens[t] {
-				return true
-			}
 		}
 	}
 	return false

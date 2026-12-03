@@ -381,8 +381,8 @@ func runCheck(args []string) error {
 			if !detect.IsSecretName(a.Name) {
 				continue
 			}
-			if !detect.IsSecretValue(a.Value) {
-				refs++ // a reference like {{ var }} or an empty value
+			if !detect.IsSecretValue(a.Value) || detect.IsDirectory(a) {
+				refs++ // a reference like {{ var }}, an empty value, or PWD=/path
 				continue
 			}
 			secretKeys++
@@ -397,7 +397,7 @@ func runCheck(args []string) error {
 			fmt.Println("    not masked:", name)
 		}
 	}
-	fmt.Printf("Total: %d secret keys, %d not masked; %d references or empty values skipped\n", total, missed, refs)
+	fmt.Printf("Total: %d secret keys, %d not masked; %d references, empty values, or directories skipped\n", total, missed, refs)
 	return nil
 }
 

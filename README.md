@@ -319,7 +319,10 @@ that Claude asks before it changes the connection:
   tabs around `=` and `:` don't matter. It skips names such as `KEY_FILE` or
   `TOKEN_URL`, and references such as `{{ vault_password }}`, `${API_KEY}`, or
   `"$token"` in PowerShell. Example words such as `token`, `password`, `bearer`,
-  or `basic` are no values.
+  or `basic` are no values. A name part that ends in `PWD`, also with digits
+  after it, marks a secret too: `NETPWD`, `DB_PWD2`. When such a name has no
+  other secret word and its value starts like a path, NoNaa leaves it
+  readable, so `PWD=/home/you` and `ORIGPWD=C:\work` stay visible.
 - **Credit card numbers**: Visa, Mastercard, American Express, Discover, JCB,
   Diners Club, and UnionPay numbers, in one run or in groups with blanks or
   dashes. The number must have the prefix and length of its brand and pass
